@@ -282,10 +282,17 @@ test('orchestrator: invalid input/task → INPUT_INVALID, zero provider calls', 
   assert.strictEqual(local.calls.length, 0);
 });
 
-test('orchestrator: aiEnabled false → AI_DISABLED', async () => {
+test('orchestrator: aiEnabled false → AI_DISABLED (wins over invalid input)', async () => {
   const local = fakeProvider(ok(KW_OK));
   const { orch } = setup({ descriptors: [desc('local', local)], config: { aiEnabled: false } });
   await assert.rejects(orch.run({ task: 'keywords', text: TEXT }), { code: 'AI_DISABLED' });
+  for (const args of [
+    { task: 'summary', text: TEXT },
+    { task: 'evaluation', text: '' },
+    { task: 'evaluation', text: '가'.repeat(15001) },
+  ]) {
+    await assert.rejects(orch.run(args), { code: 'AI_DISABLED' });
+  }
   assert.strictEqual(local.calls.length, 0);
 });
 
@@ -310,7 +317,7 @@ test('orchestrator: remaining < 2000ms → no further providers', async () => {
   assert.strictEqual(breaker.state('groq').state, 'CLOSED'); // HALF_OPEN 시험 등을 소모하지 않음
 });
 
-test('orchestrator: breaker OPEN provider skipped; fallback false when first attempted succeeds', async () => {
+test('orchestrator: breaker-skipped primary still reports fallback true', async () => {
   const local = fakeProvider(ok(KW_OK));
   const groq = fakeProvider(ok(KW_OK));
   const { orch, breaker } = setup({ descriptors: [desc('local', local), desc('groq', groq)] });
@@ -318,7 +325,12 @@ test('orchestrator: breaker OPEN provider skipped; fallback false when first att
   const r = await orch.run({ task: 'keywords', text: TEXT });
   assert.strictEqual(local.calls.length, 0);
   assert.strictEqual(r.meta.provider, 'groq');
-  assert.strictEqual(r.meta.fallback, false);
+  assert.strictEqual(r.meta.fallback, true);
+  // 주 Provider가 성공하면 fallback false
+  breaker.enable('local');
+  const r2 = await orch.run({ task: 'keywords', text: TEXT });
+  assert.strictEqual(r2.meta.provider, 'local');
+  assert.strictEqual(r2.meta.fallback, false);
 });
 
 test('orchestrator: non-fallback provider error is rethrown (no further providers)', async () => {
