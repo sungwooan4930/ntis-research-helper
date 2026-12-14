@@ -64,3 +64,20 @@ test('secret-scan: allowFixtureFiles skips key patterns for exact files only', (
   const f = scanFiles(walkFiles(root), { root, allowFixtureFiles: ['test/fix.test.js'] });
   assert.deepStrictEqual(f.map((x) => x.file), ['src/real.js']);
 });
+
+test('secret-scan: PEM private key / token header detected', () => {
+  const f = scan({ 'a.txt': '-----BEGIN ' + 'RSA PRIVATE KEY-----\nabc\n', 'b.txt': '-----BEGIN ' + 'OPENSSH PRIVATE KEY-----\n', 'c.txt': '-----BEGIN ' + 'CERTIFICATE-----\n' });
+  assert.deepStrictEqual(f.map((x) => [x.file, x.kind]), [['a.txt', 'private-key'], ['b.txt', 'private-key']]);
+});
+test('secret-scan: labelled base64 secret (TunnelSecret) detected', () => {
+  const f = scan({ 'cf.json': '{"AccountTag":"x","TunnelSecret":"' + 'Ab3/+Zq9'.repeat(5) + '=="}' });
+  assert.deepStrictEqual(f.map((x) => x.kind), ['long-secret']);
+  assert.ok(!JSON.stringify(f).includes('Ab3'));
+});
+test('secret-scan: *.pem, *.key, cert.pem, secrets/** and *.safetensors by name', () => {
+  const f = scan({ 'x/cert.pem': 'x', 'a.key': 'x', 'k.PEM': 'x', 'secrets/gateway-api-key.txt': 'x', 'deep/secrets/a/b.txt': 'x', 'm/lora.safetensors': 'x', 'docs/secrets.md': 'fine', 'src/keys.js': 'fine' });
+  assert.deepStrictEqual(Object.fromEntries(f.map((x) => [x.file, x.kind])), {
+    'a.key': 'key-file', 'deep/secrets/a/b.txt': 'secrets-dir', 'k.PEM': 'key-file', 'm/lora.safetensors': 'model-file',
+    'secrets/gateway-api-key.txt': 'secrets-dir', 'x/cert.pem': 'key-file',
+  });
+});

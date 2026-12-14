@@ -529,6 +529,9 @@ function Invoke-NtisChildScript {
   } finally { Remove-Item -LiteralPath $outF, $errF -Force -ErrorAction SilentlyContinue }
 }
 
+# NOTE for the pre-update snapshot of this file (backups\<ts>\tools\windows\lib\common.ps1, used by 10-rollback):
+# Invoke-NtisStart and Invoke-NtisStop resolve ..\05-start.ps1 / ..\06-stop.ps1 relative to THIS file, which does not exist next to
+# the snapshot. Snapshot scripts must call the repo scripts by full path (Get-RepoRoot) and stop roles with Stop-NtisRole instead.
 # Run 05-start.ps1 -NoWatchdog (optionally -NoLora). Returns its exit code (0 ok, 3 GPU yield / optimize running, 1 failure, -1 timeout).
 function Invoke-NtisStart {
   param([Parameter(Mandatory)]$Config, [switch]$NoLora)
@@ -644,7 +647,8 @@ function Invoke-NtisDeadline {
     $lines = @()
     foreach ($f in $outF, $errF) { if (Test-Path -LiteralPath $f) { $lines += @(Get-Content -LiteralPath $f -ErrorAction SilentlyContinue) } }
     $tail = @($lines | Select-Object -Last $TailLines) -join "`n"
-    return @{ Code = $code; TimedOut = $timedOut; Tail = $tail }
+    $failed = @($lines | Where-Object { $_ -match '^\s*not ok ' } | Select-Object -First 10) -join "`n"   # failing test names of a node --test run
+    return @{ Code = $code; TimedOut = $timedOut; Tail = $tail; Failed = $failed }
   } finally { Remove-Item -LiteralPath $outF, $errF -Force -ErrorAction SilentlyContinue }
 }
 
@@ -665,4 +669,13 @@ function Invoke-NtisReleaseCli {
   param([Parameter(Mandatory)][string[]]$CliArgs, [string]$StdIn = $null, [string]$Script)
   if (-not $Script) { $Script = Join-Path $script:RepoRoot 'deploy\release-cli.js' }
   return (Invoke-NtisCli -CliArgs $CliArgs -StdIn $StdIn -Script $Script -TimeoutSec 120)
+}
+
+# Move a directory; a plain rename (same volume) first, robocopy /MOVE when that fails (e.g. across volumes or a locked handle).
+function Move-NtisDirectory {
+  param([Parameter(Mandatory)][string]$From, [Parameter(Mandatory)][string]$To)
+  try { Move-Item -LiteralPath $From -Destination $To -ErrorAction Stop; return } catch { Write-Host "[INFO] rename failed ($($_.Exception.Message)); using robocopy /MOVE" }
+  $r = Invoke-NtisDeadline -File 'robocopy.exe' -ArgList @($From, $To, '/MOVE', '/E', '/NFL', '/NDL', '/NJH', '/NJS', '/NP', '/R:1', '/W:1') -TimeoutSec 1800
+  if ($r.Code -ge 8) { throw "robocopy /MOVE failed (exit $($r.Code)): $($r.Tail)" }
+  if (Test-Path -LiteralPath $From) { Remove-Item -LiteralPath $From -Recurse -Force -ErrorAction SilentlyContinue }
 }

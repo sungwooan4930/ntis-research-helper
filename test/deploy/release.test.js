@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const {
-  TAG_PATTERN, pickLatestVerifiedTag, planUpdate, compareTags, nextReleaseTag, decideUpdateOutcome,
+  TAG_PATTERN, pickLatestVerifiedTag, planUpdate, compareTags, nextReleaseTag, decideUpdateOutcome, baselineUsable, schemaFloor,
 } = require('../../deploy/lib/release');
 
 test('release: picks highest vYYYYMMDD.n', () => {
@@ -36,55 +36,83 @@ test('release: next tag number is the next free one for the date', () => {
 const goodChecks = { gatewayAuth: true, unauthBlocked: true, outputValid: true, pathsNotFound: true, abortReleasesSlot: null, cloudFallback: null, qualityOk: false };
 const q = (e, r) => ({ gate: { evaluation: e, review: r } });
 const c = (schemaOk, hanzi, total = 6) => ({ schemaOk, total, hanzi });
+const meta = { mode: 'quick', modelFile: 'm.gguf', configProfile: 'p', loraFingerprint: [] };
+const res = (quality, over = {}) => ({ ...meta, checks: goodChecks, quality, ...over });
+const decide = (tests, baseline = null, npmTestOk = true) => decideUpdateOutcome({ npmTestOk, tests, baseline });
 
-test('update-outcome: functional pass; qualityOk=false alone does not gate', () => {
-  const r = decideUpdateOutcome({ npmTestOk: true, tests: { checks: goodChecks, quality: q(c(6, 3), c(6, 4)) }, baseline: null });
-  assert.deepStrictEqual(r, { ok: true, reasons: [] });
+test('update-outcome: functional pass; qualityOk=false and hanzi alone do not gate', () => {
+  assert.deepStrictEqual(decide(res(q(c(6, 3), c(6, 4)))), { ok: true, reasons: [] });
 });
 test('update-outcome: npm test failure fails', () => {
-  const r = decideUpdateOutcome({ npmTestOk: false, tests: { checks: goodChecks }, baseline: null });
+  const r = decide(res(q(c(6, 0), c(6, 0))), null, false);
   assert.strictEqual(r.ok, false);
   assert.ok(r.reasons.some((x) => /npm test/.test(x)));
 });
 test('update-outcome: a false check fails, null checks are ignored', () => {
-  const r = decideUpdateOutcome({ npmTestOk: true, tests: { checks: { ...goodChecks, pathsNotFound: false } }, baseline: null });
+  const r = decide(res(q(c(6, 0), c(6, 0)), { checks: { ...goodChecks, pathsNotFound: false } }));
   assert.strictEqual(r.ok, false);
   assert.ok(r.reasons.some((x) => /pathsNotFound/.test(x)));
 });
 test('update-outcome: gatewayAuth/unauthBlocked/outputValid must be true, not null', () => {
   for (const k of ['gatewayAuth', 'unauthBlocked', 'outputValid']) {
-    const r = decideUpdateOutcome({ npmTestOk: true, tests: { checks: { ...goodChecks, [k]: null } }, baseline: null });
+    const r = decide(res(q(c(6, 0), c(6, 0)), { checks: { ...goodChecks, [k]: null } }));
     assert.strictEqual(r.ok, false, k);
     assert.ok(r.reasons.some((x) => x.includes(k)));
   }
 });
 test('update-outcome: missing results or checks fails', () => {
-  assert.strictEqual(decideUpdateOutcome({ npmTestOk: true, tests: null, baseline: null }).ok, false);
-  assert.strictEqual(decideUpdateOutcome({ npmTestOk: true, tests: {}, baseline: null }).ok, false);
+  assert.strictEqual(decide(null).ok, false);
+  assert.strictEqual(decide({}).ok, false);
 });
-test('update-outcome: quality worse than baseline fails (schema or hanzi, either task)', () => {
-  const base = { quality: q(c(6, 1), c(6, 2)) };
-  const same = decideUpdateOutcome({ npmTestOk: true, tests: { checks: goodChecks, quality: q(c(6, 1), c(6, 2)) }, baseline: base });
-  assert.strictEqual(same.ok, true);
-  const better = decideUpdateOutcome({ npmTestOk: true, tests: { checks: goodChecks, quality: q(c(6, 0), c(6, 1)) }, baseline: base });
-  assert.strictEqual(better.ok, true);
-  const moreHanzi = decideUpdateOutcome({ npmTestOk: true, tests: { checks: goodChecks, quality: q(c(6, 1), c(6, 3)) }, baseline: base });
-  assert.strictEqual(moreHanzi.ok, false);
-  assert.ok(moreHanzi.reasons.some((x) => /review/.test(x) && /hanzi/.test(x)));
-  const lowerSchema = decideUpdateOutcome({ npmTestOk: true, tests: { checks: goodChecks, quality: q(c(5, 1), c(6, 2)) }, baseline: base });
-  assert.strictEqual(lowerSchema.ok, false);
-  assert.ok(lowerSchema.reasons.some((x) => /evaluation/.test(x) && /schema/.test(x)));
+test('update-outcome: truncated run is rejected', () => {
+  const r = decide(res(q(c(6, 0), c(6, 0)), { truncated: true }));
+  assert.strictEqual(r.ok, false);
+  assert.ok(r.reasons.some((x) => /truncated/.test(x)));
 });
-test('update-outcome: no baseline or unusable baseline does not gate quality', () => {
-  const t = { checks: goodChecks, quality: q(c(0, 6), c(0, 6)) };
-  assert.strictEqual(decideUpdateOutcome({ npmTestOk: true, tests: t, baseline: null }).ok, true);
-  assert.strictEqual(decideUpdateOutcome({ npmTestOk: true, tests: t, baseline: {} }).ok, true);
-  assert.strictEqual(decideUpdateOutcome({ npmTestOk: true, tests: t, baseline: { quality: { gate: {} } } }).ok, true);
+test('update-outcome: missing or errored quality gate is rejected', () => {
+  assert.strictEqual(decide(res(undefined)).ok, false);
+  assert.strictEqual(decide(res({})).ok, false);
+  assert.strictEqual(decide(res({ error: 'hard time cap', gate: q(c(6, 0), c(6, 0)).gate })).ok, false);
+  assert.strictEqual(decide(res({ gate: { evaluation: c(6, 0) } })).ok, false);
+});
+test('update-outcome: absolute schema floor applies with or without a baseline', () => {
+  assert.strictEqual(schemaFloor(6), 6);
+  assert.strictEqual(schemaFloor(30), 29);
+  const r = decide(res(q(c(5, 0), c(6, 0))));
+  assert.strictEqual(r.ok, false);
+  assert.ok(r.reasons.some((x) => /evaluation/.test(x) && /too low/.test(x)));
+  assert.strictEqual(decide(res(q(c(29, 0, 30), c(30, 0, 30)))).ok, true);
+  assert.strictEqual(decide(res(q(c(28, 0, 30), c(30, 0, 30)))).ok, false);
+  // a bad baseline does not excuse a low absolute result
+  assert.strictEqual(decide(res(q(c(5, 0), c(6, 0))), res(q(c(4, 0), c(4, 0)))).ok, false);
+});
+test('update-outcome: hanzi regression counts only when worse by 2 or more per task', () => {
+  const base = res(q(c(6, 1), c(6, 2)));
+  assert.strictEqual(decide(res(q(c(6, 1), c(6, 2))), base).ok, true);
+  assert.strictEqual(decide(res(q(c(6, 0), c(6, 1))), base).ok, true);
+  assert.strictEqual(decide(res(q(c(6, 2), c(6, 3))), base).ok, true); // worse by 1 each: noise
+  const two = decide(res(q(c(6, 1), c(6, 4))), base);
+  assert.strictEqual(two.ok, false);
+  assert.ok(two.reasons.some((x) => /review/.test(x) && /hanzi/.test(x)));
+});
+test('update-outcome: schema regression vs baseline needs 2 lost responses (30-case runs)', () => {
+  const base = res(q(c(30, 0, 30), c(30, 0, 30)), { mode: 'full' });
+  assert.strictEqual(decide(res(q(c(29, 0, 30), c(30, 0, 30)), { mode: 'full' }), base).ok, true);
+  assert.strictEqual(decide(res(q(c(29, 0, 30), c(29, 0, 30)), { mode: 'full' }), base).ok, true);
+});
+test('update-outcome: a mismatched or unusable baseline is ignored', () => {
+  const worse = res(q(c(6, 5), c(6, 5)));
+  const good = q(c(6, 0), c(6, 0));
+  for (const b of [res(good, { mode: 'full' }), res(good, { modelFile: 'other.gguf' }), res(good, { configProfile: 'q' }),
+    res(good, { loraFingerprint: ['abc'] }), res(good, { loraFingerprint: undefined }), res({}), res(undefined), {}, null]) {
+    assert.strictEqual(decide(worse, b).ok, true, JSON.stringify(b && { m: b.mode, f: b.modelFile, l: b.loraFingerprint }));
+  }
+  assert.strictEqual(baselineUsable(worse, res(good)), true);
+  assert.strictEqual(decide(worse, res(good)).ok, false); // comparable baseline: now judged
 });
 test('update-outcome: counts of different sizes compare by rate', () => {
-  const base = { quality: q(c(29, 0, 30), c(29, 0, 30)) };
-  const ok = decideUpdateOutcome({ npmTestOk: true, tests: { checks: goodChecks, quality: q(c(6, 0, 6), c(6, 0, 6)) }, baseline: base });
-  assert.strictEqual(ok.ok, true);
+  const base = res(q(c(29, 0, 30), c(29, 0, 30)));
+  assert.strictEqual(decide(res(q(c(6, 0, 6), c(6, 0, 6))), base).ok, true);
 });
 
 test('release-cli: plan, next-tag and outcome commands', () => {
@@ -96,4 +124,21 @@ test('release-cli: plan, next-tag and outcome commands', () => {
   assert.strictEqual(run(['outcome']).code, 1); // no --npm-ok, no results
   assert.strictEqual(run(['bogus']).code, 2);
   assert.strictEqual(run(['plan'], 'not json').code, 2);
+});
+
+test('release-cli: outcome --baseline-dir picks the newest comparable result and skips mismatched ones', () => {
+  const fs = require('node:fs'); const os = require('node:os'); const path = require('node:path');
+  const { main } = require('../../deploy/release-cli');
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ntis-bl-'));
+  const w = (name, obj, mtime) => { const p = path.join(d, name); fs.mkdirSync(p); const f = path.join(p, 'test-results.json'); fs.writeFileSync(f, JSON.stringify(obj)); fs.utimesSync(f, mtime, mtime); return f; };
+  const good = q(c(6, 0), c(6, 0));
+  w('old-match', res(good), new Date(Date.now() - 20000));
+  w('new-mismatch', res(good, { mode: 'full' }), new Date(Date.now() - 1000));
+  const tests = path.join(d, 'now.json');
+  fs.writeFileSync(tests, JSON.stringify(res(q(c(6, 6), c(6, 6)))));
+  const o = []; const code = main(['outcome', '--npm-ok', '--tests', tests, '--baseline-dir', d], { out: (s) => o.push(s), err: () => {} });
+  const r = JSON.parse(o.join(''));
+  assert.strictEqual(code, 1);
+  assert.match(r.baseline, /old-match/);
+  assert.ok(r.reasons.some((x) => /hanzi/.test(x)));
 });

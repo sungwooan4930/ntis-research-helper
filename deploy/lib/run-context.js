@@ -5,6 +5,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { jsonAscii } = require('./json-ascii');
 const { DEFAULT_CONFIG_PATH, loadLocalConfig, resolveConfig } = require('./config');
+const { sha256File } = require('./lora-policy');
+
+// Sorted sha256 list of the service LoRAs ([] when none). 08-update only compares a baseline made with the same LoRA setup.
+function loraFingerprint(paths) {
+  return (Array.isArray(paths) ? paths : []).map((p) => { try { return sha256File(p) || 'unreadable'; } catch { return 'unreadable'; } }).sort();
+}
 
 // argv -> { args: [positional], flags }. valueFlags take the next token; every other --flag is boolean.
 function parseCliArgs(argv, valueFlags = []) {
@@ -70,4 +76,4 @@ function writeJsonAtomic(file, obj) {
   fs.renameSync(tmp, file);
 }
 
-module.exports = { parseCliArgs, loadRunContext, tsStamp, writeJsonAtomic };
+module.exports = { loraFingerprint, parseCliArgs, loadRunContext, tsStamp, writeJsonAtomic };

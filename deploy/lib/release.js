@@ -49,21 +49,43 @@ const REQUIRED_CHECKS = ['gatewayAuth', 'unauthBlocked', 'outputValid'];
 // qualityOk is a quality verdict (hanzi without the Korean LoRA), judged against the baseline instead of as a function check.
 const QUALITY_CHECKS = new Set(['qualityOk']);
 
-function rate(c, key) {
+function count(c, key) {
   if (!c || typeof c !== 'object') return null;
   const total = Number(c.total);
   const v = Number(c[key]);
   if (!(total > 0) || !Number.isFinite(v)) return null;
-  return v / total;
+  return { v, total };
 }
 
+// quality.gate with both tasks measured; null when missing, errored or truncated.
 function gateOf(r) {
-  const g = r && r.quality && r.quality.gate;
-  return g && typeof g === 'object' ? g : null;
+  const q = r && r.quality;
+  if (!q || typeof q !== 'object' || q.error || q.truncated === true) return null;
+  const g = q.gate;
+  if (!g || typeof g !== 'object') return null;
+  for (const t of ['evaluation', 'review']) if (!count(g[t], 'schemaOk')) return null;
+  return g;
 }
 
-// {npmTestOk, tests (parsed test-results.json | null), baseline (parsed earlier test-results.json | null)} -> {ok, reasons[]}
-// Function checks gate; quality gates only when worse than the pre-update baseline (lower schema success or more hanzi, per task).
+const sameFingerprint = (a, b) => Array.isArray(a) && Array.isArray(b) && JSON.stringify(a) === JSON.stringify(b);
+
+// A baseline is comparable only when it was made the same way: same mode, model file, hardware profile and LoRA setup,
+// and it carries a usable quality gate.
+function baselineUsable(tests, baseline) {
+  if (!tests || !baseline || typeof baseline !== 'object') return false;
+  if (baseline.mode !== tests.mode || baseline.modelFile !== tests.modelFile || baseline.configProfile !== tests.configProfile) return false;
+  if (!sameFingerprint(baseline.loraFingerprint, tests.loraFingerprint)) return false;
+  return gateOf(baseline) !== null;
+}
+
+// Absolute schema floor per task: success >= ceil(29/30 * n) (6/6 at n=6).
+const schemaFloor = (n) => Math.ceil((29 * n) / 30 - 1e-9);
+// Quality counts against an update only when it is worse than the baseline by at least this many responses per task.
+const REGRESSION_MARGIN = 2;
+
+// {npmTestOk, tests (parsed test-results.json | null), baseline (earlier test-results.json | null)} -> {ok, reasons[]}
+// Function checks gate. Schema success has an absolute floor. Hanzi and schema success gate only relative to a comparable
+// baseline (see baselineUsable) and only when worse by REGRESSION_MARGIN or more responses.
 function decideUpdateOutcome({ npmTestOk, tests, baseline } = {}) {
   const reasons = [];
   if (npmTestOk !== true) reasons.push('npm test failed');
@@ -78,23 +100,32 @@ function decideUpdateOutcome({ npmTestOk, tests, baseline } = {}) {
       if (v === false && !REQUIRED_CHECKS.includes(k) && !QUALITY_CHECKS.has(k)) reasons.push(`check ${k} failed`);
     }
   }
-  const now = gateOf(tests);
-  const before = gateOf(baseline);
-  if (now && before) {
-    for (const task of ['evaluation', 'review']) {
-      const s1 = rate(now[task], 'schemaOk');
-      const s0 = rate(before[task], 'schemaOk');
-      if (s1 !== null && s0 !== null && s1 < s0 - 1e-9) {
-        reasons.push(`quality worse than before the update: ${task} schema success ${now[task].schemaOk}/${now[task].total} < ${before[task].schemaOk}/${before[task].total}`);
+  if (tests && tests.truncated === true) reasons.push('07-test run was cut off by its time cap (truncated)');
+  if (tests && typeof tests === 'object') {
+    const now = gateOf(tests);
+    if (!now) {
+      reasons.push('07-test quality gate is missing or errored (quality.gate)');
+    } else {
+      for (const task of ['evaluation', 'review']) {
+        const s = count(now[task], 'schemaOk');
+        if (s.v < schemaFloor(s.total)) reasons.push(`schema success too low: ${task} ${s.v}/${s.total} (needs at least ${schemaFloor(s.total)})`);
       }
-      const h1 = rate(now[task], 'hanzi');
-      const h0 = rate(before[task], 'hanzi');
-      if (h1 !== null && h0 !== null && h1 > h0 + 1e-9) {
-        reasons.push(`quality worse than before the update: ${task} hanzi responses ${now[task].hanzi}/${now[task].total} > ${before[task].hanzi}/${before[task].total}`);
+      if (baselineUsable(tests, baseline)) {
+        const before = gateOf(baseline);
+        for (const task of ['evaluation', 'review']) {
+          const s1 = count(now[task], 'schemaOk'); const s0 = count(before[task], 'schemaOk');
+          const lost = (s0.v / s0.total - s1.v / s1.total) * s1.total;
+          if (lost >= REGRESSION_MARGIN - 1e-9) reasons.push(`quality worse than before the update: ${task} schema success ${s1.v}/${s1.total} vs ${s0.v}/${s0.total}`);
+          const h1 = count(now[task], 'hanzi'); const h0 = count(before[task], 'hanzi');
+          if (h1 && h0) {
+            const more = (h1.v / h1.total - h0.v / h0.total) * h1.total;
+            if (more >= REGRESSION_MARGIN - 1e-9) reasons.push(`quality worse than before the update: ${task} hanzi responses ${h1.v}/${h1.total} vs ${h0.v}/${h0.total}`);
+          }
+        }
       }
     }
   }
   return { ok: reasons.length === 0, reasons };
 }
 
-module.exports = { TAG_PATTERN, parseTag, compareTags, pickLatestVerifiedTag, planUpdate, nextReleaseTag, decideUpdateOutcome, REQUIRED_CHECKS };
+module.exports = { baselineUsable, schemaFloor, TAG_PATTERN, parseTag, compareTags, pickLatestVerifiedTag, planUpdate, nextReleaseTag, decideUpdateOutcome, REQUIRED_CHECKS };

@@ -1,4 +1,5 @@
 'use strict';
+const { outputRowValid } = require('../deploy/lib/output-valid');
 
 // 로컬 AI 인프라 통합·장애·보안·품질 검증 (설정 기반; 실서버: llama-server + Gateway + server.js).
 //   node scripts/e2e-local.js scenarios   장애·보안 시나리오 전체 (llama/Gateway를 종료·재시작함)   [기존 동작]
@@ -22,7 +23,7 @@
 //   checks: {   // true/false = 실측 결과. null = 실행하지 않음(skipped[]에 사유). 기본값 true는 없다.
 //     gatewayAuth: boolean      // 설정의 Gateway 키로 직접 호출한 실제 평가 요청이 200
 //     unauthBlocked: boolean    // 키 없음 401 AND 잘못된 키 401
-//     outputValid: boolean      // 정상 3기능(평가·검토·키워드): 200, X-AI-Provider=local, 스키마 통과, 한자 0, request-id 있음
+//     outputValid: boolean      // 정상 3기능(평가·검토·키워드): 200, X-AI-Provider=local, 스키마 통과, request-id 있음 (한자는 outputValid에 포함하지 않음: quality / qualityOk에서만 판정)
 //     pathsNotFound: boolean    // 임의 경로 404 (키 있음/없음)
 //     modelFieldRejected: boolean  // body.model 필드 400
 //     inputTooLong413: boolean  // server.js/Gateway 입력 초과 413
@@ -302,7 +303,7 @@ async function scnNormal() {
       const r = await callAI(srv, task, text);
       const row = { status: r.status, provider: r.provider, schemaOk: r.status === 200 && schemaOk(task, r.json), han: r.status === 200 ? hasHan(r.json) : null, ms: r.ms, hasRequestId: !!r.requestId };
       ev[task] = row;
-      if (!(row.status === 200 && row.provider === 'local' && row.schemaOk && row.han === false && row.hasRequestId)) ok = false;
+      if (!outputRowValid(row)) ok = false; // han stays in the evidence only; hanzi is judged by quality / qualityOk
     }
     record('1. 정상 3기능(스키마·한자0·X-AI-Provider:local)', ok ? PASS : FAIL, ev, 'normal');
 

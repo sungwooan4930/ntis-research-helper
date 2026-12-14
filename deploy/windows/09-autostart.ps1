@@ -7,7 +7,7 @@
   -WhatIf   print the task definition and the current state; registers or removes nothing (no prompt).
 
   Task: trigger = logon of the current user (30 s delay), principal = current user, LogonType Interactive, RunLevel Limited.
-  Action: powershell -NoProfile -ExecutionPolicy Bypass -File <repo>\deploy\windows\05-start.ps1 -ConfigPath <config>
+  Action: powershell -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File <repo>\deploy\windows\05-start.ps1 -ConfigPath <config>
   05-start starts llama-server, the Gateway AND the watchdog (also when the GPU is busy at logon, so the watchdog can
   retry every 5 minutes); there is no second task for the watchdog.
 
@@ -45,7 +45,7 @@ catch { Write-Host "[FAIL] $($_.Exception.Message)" -ForegroundColor Red; exit 1
 $cfgAbs = [IO.Path]::GetFullPath($cfg.ConfigPath)
 $start = Join-Path $Repo 'deploy\windows\05-start.ps1'
 $user = "$env:USERDOMAIN\$env:USERNAME"
-$arg = "-NoProfile -ExecutionPolicy Bypass -File `"$start`" -ConfigPath `"$cfgAbs`""
+$arg = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$start`" -ConfigPath `"$cfgAbs`""
 
 $existing = $null
 try { $existing = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue } catch { }

@@ -30,7 +30,7 @@ if ($onHead.Count -gt 0) { Stop-Tag "HEAD is already tagged $($onHead -join ', '
 
 Write-Host '[..] npm test'
 $n = Invoke-NtisNpm -WorkDir $Repo -NpmArgs 'test' -TimeoutSec $NpmTimeoutSec
-if ($n.Code -ne 0) { Write-Host $n.Tail; Stop-Tag "npm test failed (exit $($n.Code)): no tag created" }
+if ($n.Code -ne 0) { Write-Host $n.Failed; Write-Host $n.Tail; Stop-Tag "npm test failed (exit $($n.Code)): no tag created" }
 Write-Host '[OK] npm test passed'
 
 $nt = Invoke-NtisReleaseCli -CliArgs @('next-tag') -StdIn (ConvertTo-Json -Compress -InputObject @{ tags = @($tags); date = $Date })

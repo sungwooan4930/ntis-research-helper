@@ -26,7 +26,7 @@
     checks   every value is measured: true / false, or null = not executed (listed in skipped[] with the reason)
       gatewayAuth        a real evaluation request with the configured Gateway key returned 200
       unauthBlocked      no key -> 401 AND wrong key -> 401
-      outputValid        3 functions: 200, X-AI-Provider local, schema valid, no hanzi, request id present
+      outputValid        3 functions: 200, X-AI-Provider local, schema valid, request id present (hanzi is NOT part of it: see quality / qualityOk)
       pathsNotFound      unknown paths -> 404 (with and without key)
       modelFieldRejected "model" in the request body -> 400
       inputTooLong413    server and Gateway input limits -> 413

@@ -15,7 +15,7 @@
 
   A ZIP install (no .git) is converted into a git checkout of the same folder when git is installed (git init, remote add,
   fetch --tags, git reset --hard <tag>). Untracked and ignored files (config\local.json, local-gateway\.env, node_modules)
-  stay; tracked files whose content differs from the tag are copied to backups\<ts>\zip-conflicts first. Without git the
+  stay; files of the tag that already exist on disk, are not tracked yet and differ are copied to backups\<ts>\user-conflicts first (the same is done for a normal checkout, for untracked or ignored files the tag now tracks). Without git the
   script prints install guidance and exits.
 
   Services that were running are started again after a successful update (with the watchdog if it was running).
@@ -158,7 +158,7 @@ $flagExisted = Test-Path -LiteralPath (Get-MaintenanceFlag $cfg)
 $localJson = $cfg.ConfigPath
 $gwEnv = Join-Path $Repo 'local-gateway\.env'
 $files = [ordered]@{}
-foreach ($f in @(@{ name = 'local.json'; path = $localJson }, @{ name = 'gateway.env'; path = $gwEnv })) {
+foreach ($f in @(@{ name = 'local.json'; path = $localJson }, @{ name = 'gateway.env'; path = $gwEnv }, @{ name = 'root.env'; path = (Join-Path $Repo '.env') })) {
   $h = Get-NtisFileSha256 -Path $f.path
   if ($h) { Copy-Item -LiteralPath $f.path -Destination (Join-Path $backupDir $f.name) -Force }
   $files[$f.name] = [ordered]@{ path = $f.path; existed = [bool]$h; sha256 = $h }
@@ -177,13 +177,8 @@ Copy-Item -LiteralPath (Join-Path $PSScriptRoot '10-rollback.ps1') -Destination 
 $snapCli = Join-Path $snapRoot 'deploy\release-cli.js'
 $snapRollback = Join-Path $snapRoot 'windows\10-rollback.ps1'
 
-# baseline = most recent test-results.json from BEFORE this update
-$baselineFile = $null
-$rep = Join-Path $cfg.dataDir 'reports'
-if (Test-Path -LiteralPath $rep) {
-  $b = Get-ChildItem -LiteralPath $rep -Recurse -Filter 'test-results.json' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-  if ($b) { $baselineFile = Join-Path $backupDir 'baseline-test-results.json'; Copy-Item -LiteralPath $b.FullName -Destination $baselineFile -Force }
-}
+# baseline: 07-test results from before this update are searched in <dataDir>\reports by the decision tool (comparable ones only)
+$reportsDir = Join-Path $cfg.dataDir 'reports'
 
 $rec = [ordered]@{
   schemaVersion       = 1
@@ -209,7 +204,7 @@ $rec = [ordered]@{
 }
 function Save-Record { Write-Utf8NoBom $recordPath (ConvertTo-StableJson $rec) }
 Save-Record
-Write-Host "[OK] backup: $backupDir (update.json, local.json, gateway .env, tooling snapshot)"
+Write-Host "[OK] backup: $backupDir (update.json, local.json, gateway .env, root .env, tooling snapshot)"
 
 function Test-UserFilesUnchanged {
   $bad = @()
@@ -235,14 +230,14 @@ try {
     if ($c -ne 0) { throw "06-stop failed (exit $c)" }
   }
 
-  # 2) keep the old node_modules aside (rollback needs no network)
+  # 2) park the old node_modules on the repo's own volume, outside the repo (instant rename; rollback needs no network;
+  #    node --test would crawl a sibling folder inside the repo)
   $nm = Join-Path $Repo 'node_modules'
   if (Test-Path -LiteralPath $nm) {
-    $nmBak = Join-Path $backupDir "node_modules.old"   # outside the repo: node --test would crawl a sibling folder inside it
-    Move-Item -LiteralPath $nm -Destination $nmBak -Force
-    $rec.nodeModulesMoved = $true
-    $rec.nodeModulesBackup = $nmBak
-    Save-Record
+    $nmBak = Join-Path (Split-Path -Parent $Repo) ".ntis-nm-$ts"
+    $rec.nodeModulesBackup = $nmBak; Save-Record
+    Move-NtisDirectory -From $nm -To $nmBak
+    $rec.nodeModulesMoved = $true; Save-Record
   }
 
   # 3) get the tag
@@ -252,40 +247,56 @@ try {
     $r = Invoke-NtisGit -Repo $Repo -GitArgs @('init'); if ($r.Code -ne 0) { throw "git init failed: $($r.Err)" }
     $r = Invoke-NtisGit -Repo $Repo -GitArgs @('remote', 'add', 'origin', $src); if ($r.Code -ne 0) { throw "git remote add failed: $($r.Err)" }
     $r = Invoke-NtisGit -Repo $Repo -GitArgs @('fetch', '--tags', '--force', 'origin') -TimeoutSec 600; if ($r.Code -ne 0) { throw "git fetch failed: $($r.Err)" }
-    $r = Invoke-NtisGit -Repo $Repo -GitArgs @('rev-parse', "refs/tags/$target^{commit}"); if ($r.Code -ne 0) { throw "tag $target not found after fetch" }
-    $toCommit = $r.Out
-    # tracked files whose content differs from the tag are saved before they are overwritten
-    $tree = Invoke-NtisGit -Repo $Repo -GitArgs @('ls-tree', '-r', $toCommit)
-    $paths = @(); $blobs = @()
-    foreach ($line in ($tree.Out -split "`n")) { if ($line -match '^\d+ blob ([0-9a-f]+)\t(.+)$') { $blobs += $Matches[1]; $paths += $Matches[2] } }
-    $existing = @(); $existingBlobs = @()
-    for ($i = 0; $i -lt $paths.Count; $i++) { if (Test-Path -LiteralPath (Join-Path $Repo $paths[$i]) -PathType Leaf) { $existing += $paths[$i]; $existingBlobs += $blobs[$i] } }
-    $saved = 0
-    if ($existing.Count -gt 0) {
-      $hh = Invoke-NtisGit -Repo $Repo -GitArgs @('hash-object', '--stdin-paths') -StdIn (($existing -join "`n") + "`n") -TimeoutSec 300
-      $hashes = @($hh.Out -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-      if ($hh.Code -ne 0 -or $hashes.Count -ne $existing.Count) { throw 'could not hash existing files for the conflict backup' }
-      for ($i = 0; $i -lt $existing.Count; $i++) {
-        if ($hashes[$i] -ne $existingBlobs[$i]) {
-          $dst = Join-Path (Join-Path $backupDir 'zip-conflicts') $existing[$i]
-          New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
-          Copy-Item -LiteralPath (Join-Path $Repo $existing[$i]) -Destination $dst -Force
-          $saved++
-        }
-      }
-    }
-    Write-Host "[OK] $saved tracked file(s) differing from $target saved to backups\$ts\zip-conflicts"
-    $r = Invoke-NtisGit -Repo $Repo -GitArgs @('reset', '--hard', $toCommit) -TimeoutSec 300; if ($r.Code -ne 0) { throw "git reset --hard failed: $($r.Err)" }
   } else {
     if ($dirtyCount -gt 0) {
       $patch = Invoke-NtisGit -Repo $Repo -GitArgs @('diff', 'HEAD', '--binary') -TimeoutSec 120
       Write-Utf8NoBom (Join-Path $backupDir 'tracked-changes.patch') ($patch.Out + "`n")
-      Write-Host "[OK] $dirtyCount modified tracked file(s) saved as backups\$ts\tracked-changes.patch"
+      Write-Host "[OK] $dirtyCount modified tracked file(s) saved as backups\$ts\tracked-changes.patch (reapply: git apply `"$backupDir\tracked-changes.patch`")"
     }
     Write-Host '[..] git fetch --tags'
     $r = Invoke-NtisGit -Repo $Repo -GitArgs @('fetch', '--tags', '--force', $src) -TimeoutSec 600; if ($r.Code -ne 0) { throw "git fetch failed: $($r.Err)" }
-    $r = Invoke-NtisGit -Repo $Repo -GitArgs @('rev-parse', "refs/tags/$target^{commit}"); if ($r.Code -ne 0) { throw "tag $target not found after fetch" }
-    $toCommit = $r.Out
+  }
+  $r = Invoke-NtisGit -Repo $Repo -GitArgs @('rev-parse', "refs/tags/$target^{commit}"); if ($r.Code -ne 0) { throw "tag $target not found after fetch" }
+  $toCommit = $r.Out
+
+  # user files in the way: every path of the target tree that is NOT tracked in the current HEAD (all of them for a ZIP
+  # install), exists on disk and differs from the tag is copied to user-conflicts first (untracked or ignored user files
+  # would otherwise be overwritten silently). Paths that do not exist yet are recorded as added by this update.
+  $headTracked = @{}
+  if ($hasGitDir) {
+    $ht = Invoke-NtisGit -Repo $Repo -GitArgs @('ls-tree', '-r', '-z', '--name-only', 'HEAD') -TimeoutSec 120
+    foreach ($p in ($ht.Out -split "`0")) { if ($p) { $headTracked[$p] = $true } }
+  }
+  $tree = Invoke-NtisGit -Repo $Repo -GitArgs @('ls-tree', '-r', '-z', $toCommit) -TimeoutSec 120
+  $existing = @(); $existingBlobs = @(); $added = [ordered]@{}
+  foreach ($line in ($tree.Out -split "`0")) {
+    if ($line -notmatch '^\d+ blob ([0-9a-f]+)\t(.+)$') { continue }
+    $blob = $Matches[1]; $p = $Matches[2]
+    if ($headTracked.ContainsKey($p)) { continue }
+    if (Test-Path -LiteralPath (Join-Path $Repo $p) -PathType Leaf) { $existing += $p; $existingBlobs += $blob } else { $added[$p] = $blob }
+  }
+  $savedList = @()
+  if ($existing.Count -gt 0) {
+    $hh = Invoke-NtisGit -Repo $Repo -GitArgs @('hash-object', '--stdin-paths') -StdIn (($existing -join "`n") + "`n") -TimeoutSec 300
+    $hashes = @($hh.Out -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    if ($hh.Code -ne 0 -or $hashes.Count -ne $existing.Count) { throw 'could not hash existing files for the user-file backup' }
+    for ($i = 0; $i -lt $existing.Count; $i++) {
+      if ($hashes[$i] -ne $existingBlobs[$i]) {
+        $dst = Join-Path (Join-Path $backupDir 'user-conflicts') $existing[$i]
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
+        Copy-Item -LiteralPath (Join-Path $Repo $existing[$i]) -Destination $dst -Force
+        $savedList += $existing[$i]
+      }
+    }
+  }
+  $rec.userConflicts = @($savedList)
+  if (-not $hasGitDir) { $rec.addedByConversion = $added }
+  Save-Record
+  Write-Host "[OK] $($savedList.Count) user file(s) that differ from $target saved to backups\$ts\user-conflicts"
+
+  if (-not $hasGitDir) {
+    $r = Invoke-NtisGit -Repo $Repo -GitArgs @('reset', '--hard', $toCommit) -TimeoutSec 300; if ($r.Code -ne 0) { throw "git reset --hard failed: $($r.Err)" }
+  } else {
     $r = Invoke-NtisGit -Repo $Repo -GitArgs @('checkout', '-f', '--detach', $toCommit) -TimeoutSec 300; if ($r.Code -ne 0) { throw "git checkout failed: $($r.Err)" }
   }
   $r = Invoke-NtisGit -Repo $Repo -GitArgs @('rev-parse', 'HEAD')
@@ -304,7 +315,7 @@ try {
   Write-Host '[..] npm test'
   $n = Invoke-NtisNpm -WorkDir $Repo -NpmArgs 'test' -TimeoutSec $NpmTimeoutSec
   $npmOk = ($n.Code -eq 0)
-  if ($npmOk) { Write-Host '[OK] npm test' } else { Write-Host $n.Tail; Write-Host "[FAIL] npm test (exit $($n.Code)$(if ($n.TimedOut) { ', timed out' }))" -ForegroundColor Red }
+  if ($npmOk) { Write-Host '[OK] npm test' } else { Write-Host $n.Failed; Write-Host $n.Tail; Write-Host "[FAIL] npm test (exit $($n.Code)$(if ($n.TimedOut) { ', timed out' }))" -ForegroundColor Red }
 
   # 5) the new version must still accept this PC's config
   try { [void](Get-NtisConfig -ConfigPath $cfg.ConfigPath) } catch { $reasons += "the new version rejects this PC's local.json: $($_.Exception.Message)" }
@@ -327,7 +338,7 @@ try {
   $oa = @('outcome')
   if ($npmOk) { $oa += '--npm-ok' }
   if ($testsFile) { $oa += @('--tests', $testsFile) }
-  if ($baselineFile) { $oa += @('--baseline', $baselineFile) }
+  $oa += @('--baseline-dir', $reportsDir)
   $d = Invoke-NtisReleaseCli -CliArgs $oa -Script $snapCli
   $verdict = $null
   try { $verdict = $d.Out | ConvertFrom-Json } catch { }
@@ -362,6 +373,14 @@ try {
 }
 
 if ($updated) {
+  # the accepted post-update result becomes a baseline candidate for the next update
+  if ($testsFile -and (Test-Path -LiteralPath $testsFile)) {
+    try {
+      $nd = Join-Path $reportsDir ("$ts-update")
+      New-Item -ItemType Directory -Force -Path $nd | Out-Null
+      Copy-Item -LiteralPath $testsFile -Destination (Join-Path $nd 'test-results.json') -Force
+    } catch { Write-Host "[WARN] could not copy the test result to reports: $($_.Exception.Message)" -ForegroundColor Yellow }
+  }
   if ($rec.nodeModulesBackup -and (Test-Path -LiteralPath $rec.nodeModulesBackup)) {
     try { Remove-Item -LiteralPath $rec.nodeModulesBackup -Recurse -Force } catch { Write-Host "[WARN] could not remove $($rec.nodeModulesBackup): $($_.Exception.Message)" -ForegroundColor Yellow }
   }
@@ -388,9 +407,10 @@ if ($rc -eq 0) {
 Write-Host "[FAIL] rollback failed (exit $rc). The service may be stopped or in a mixed state. Manual recovery:" -ForegroundColor Red
 Write-Host "  1) cd `"$Repo`""
 if ($curCommit) { Write-Host "  2) git checkout -f $(if ($curBranch) { $curBranch } else { '--detach' }) ; git reset --hard $curCommit" }
-else { Write-Host "  2) restore the files in $backupDir\zip-conflicts over the repo folder; rename .git to .git.old" }
+else { Write-Host "  2) copy the files in $backupDir\user-conflicts back over the repo folder; rename .git to .git.old" }
 Write-Host "  3) copy $backupDir\local.json back to $localJson  (and $backupDir\gateway.env to $gwEnv) if they differ"
 if ($rec.nodeModulesBackup) { Write-Host "  4) delete node_modules, rename $($rec.nodeModulesBackup) to node_modules  (or run: npm ci)" } else { Write-Host '  4) npm ci' }
 Write-Host '  5) deploy\windows\05-start.ps1'
+if (Test-Path -LiteralPath (Join-Path $backupDir 'tracked-changes.patch')) { Write-Host "  6) your local changes to tracked files were saved: git apply `"$backupDir\tracked-changes.patch`"" }
 Write-Host "  Details: $recordPath"
 exit 5

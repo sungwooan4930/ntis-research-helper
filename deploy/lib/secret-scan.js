@@ -6,7 +6,8 @@ const path = require('node:path');
 const { PREFIX_KEY_PATTERNS } = require('./redact');
 
 // Labelled long secret: NAME = "<32+ token chars containing letters and digits>" (generic 32+ rule, low false-positive form).
-const LABELLED_RE = /(?:key|token|secret|passw(?:or)?d|credential)[A-Za-z0-9_]*["']?\s*[:=]\s*["']?(?=[A-Za-z0-9_-]*[A-Za-z])(?=[A-Za-z0-9_-]*[0-9])[A-Za-z0-9_-]{32,}(?![A-Za-z0-9_-])/i;
+const LABELLED_RE = /(?:key|token|secret|passw(?:or)?d|credential)[A-Za-z0-9_]*["']?\s*[:=]\s*["']?(?=[A-Za-z0-9_+\/=-]*[A-Za-z])(?=[A-Za-z0-9_+\/=-]*[0-9])[A-Za-z0-9_+\/=-]{32,}(?![A-Za-z0-9_+\/=-])/i;
+const PEM_RE = /-----BEGIN [A-Z ]*(?:PRIVATE KEY|TOKEN)-----/;
 const KEY_RES = PREFIX_KEY_PATTERNS.map((p) => new RegExp(p.source, p.flags.replace('g', '')));
 const MAX_SCAN_BYTES = 4 * 1024 * 1024;
 
@@ -34,6 +35,9 @@ function nameKind(rel) {
   const base = parts[parts.length - 1];
   if (parts.includes('node_modules')) return 'node_modules';
   if (/\.gguf$/i.test(base)) return 'gguf-file';
+  if (/\.safetensors$/i.test(base)) return 'model-file';
+  if (/\.(pem|key)$/i.test(base)) return 'key-file';
+  if (parts.slice(0, -1).includes('secrets')) return 'secrets-dir';
   if (base === '.env' || (/^\.env\./i.test(base) && !/^\.env\.(example|sample|template)$/i.test(base))) return 'env-file';
   if (/^config\/local\.json$/i.test(rel)) return 'local-config';
   return null;
@@ -44,7 +48,8 @@ function contentKinds(line) {
   for (const re of KEY_RES) {
     if (re.test(line)) { kinds.push('api-key'); break; }
   }
-  if (LABELLED_RE.test(line) && !kinds.length) kinds.push('long-secret');
+  if (!kinds.length && PEM_RE.test(line)) kinds.push('private-key');
+  if (!kinds.length && LABELLED_RE.test(line)) kinds.push('long-secret');
   return kinds;
 }
 

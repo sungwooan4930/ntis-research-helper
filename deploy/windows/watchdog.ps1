@@ -25,6 +25,7 @@ $Start = Join-Path $PSScriptRoot '05-start.ps1'
 $LlamaUrl = "http://127.0.0.1:$($cfg.servicePorts.llama)/health"
 $GwUrl = "http://127.0.0.1:$($cfg.servicePorts.gateway)/health"
 $MaxFail = 5
+$RestartDeadlineSec = 900   # one 05-start run (model load) must finish within 15 minutes
 New-Item -ItemType Directory -Force -Path (Get-LogDir $cfg), (Get-RunDir $cfg) | Out-Null
 
 function Write-Log([string]$m) { Write-NtisLog -Config $cfg -Message $m -File 'watchdog.log' }
@@ -48,8 +49,8 @@ function Test-GatewayOk {
 }
 function Invoke-Restart([string]$Reason) {
   Write-Log "비정상 감지 ($Reason): 05-start 실행 / unhealthy, restarting"
-  & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $Start -ConfigPath $cfg.ConfigPath -NoWatchdog | Out-Null
-  $code = $LASTEXITCODE
+  # no pipe: 05-start leaves llama-server/Gateway running, which would keep an inherited pipe open forever (Task 8 hang)
+  $code = Invoke-NtisChildScript -Script $Start -ScriptArgs @('-ConfigPath', $cfg.ConfigPath, '-NoWatchdog') -TimeoutSec $RestartDeadlineSec
   if ($code -eq 0) { $script:fails = 0; $script:yieldUntil = $null; Write-Log '복구 성공 / recovered' }
   elseif ($code -eq 3) {
     # GPU 양보: 실패 카운트 제외, 재시도 간격만 늘림

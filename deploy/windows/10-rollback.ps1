@@ -63,6 +63,23 @@ $ts = Split-Path -Leaf $backupDir
 $cfg = $rec.config
 $cfg | Add-Member -NotePropertyName ConfigPath -NotePropertyValue $ConfigPath -Force
 
+# user files that 08-update saved before the checkout overwrote them (untracked/ignored files the tag now tracks, or ZIP files)
+function Restore-UserConflicts {
+  foreach ($d in 'user-conflicts', 'zip-conflicts') {
+    $zc = Join-Path $backupDir $d
+    if (-not (Test-Path -LiteralPath $zc)) { continue }
+    $n = 0
+    Get-ChildItem -LiteralPath $zc -Recurse -File | ForEach-Object {
+      $rel = $_.FullName.Substring($zc.Length).TrimStart('\', '/')
+      $dst = Join-Path $Repo $rel
+      New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
+      Copy-Item -LiteralPath $_.FullName -Destination $dst -Force
+      $n++
+    }
+    Write-Host "[OK] $n saved user file(s) restored ($d)"
+  }
+}
+
 function Save-RecordFile { Write-Utf8NoBom $recPath ($rec | ConvertTo-Json -Depth 8) }
 function Set-RecField([string]$Name, $Value) {
   if ($rec.PSObject.Properties[$Name]) { $rec.$Name = $Value } else { $rec | Add-Member -NotePropertyName $Name -NotePropertyValue $Value }
@@ -99,17 +116,23 @@ try {
     $r = Invoke-NtisGit -Repo $Repo -GitArgs @('rev-parse', 'HEAD')
     if ($r.Out -ne [string]$rec.fromCommit) { throw "HEAD is $($r.Out), expected $($rec.fromCommit)" }
     Write-Host "[OK] code restored to $fromLabel"
+    Restore-UserConflicts
   } elseif ($rec.zipConverted) {
-    $zc = Join-Path $backupDir 'zip-conflicts'
-    if (Test-Path -LiteralPath $zc) {
-      Get-ChildItem -LiteralPath $zc -Recurse -File | ForEach-Object {
-        $rel = $_.FullName.Substring($zc.Length).TrimStart('\', '/')
-        $dst = Join-Path $Repo $rel
-        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
-        Copy-Item -LiteralPath $_.FullName -Destination $dst -Force
+    # files that the conversion ADDED are removed only when they still match the tag blob (never user-edited ones)
+    if ($rec.PSObject.Properties['addedByConversion'] -and $rec.addedByConversion) {
+      $paths = @(); $blobs = @()
+      foreach ($p in $rec.addedByConversion.PSObject.Properties) { if (Test-Path -LiteralPath (Join-Path $Repo $p.Name) -PathType Leaf) { $paths += $p.Name; $blobs += [string]$p.Value } }
+      $removed = 0
+      if ($paths.Count -gt 0) {
+        $hh = Invoke-NtisGit -Repo $Repo -GitArgs @('hash-object', '--stdin-paths') -StdIn (($paths -join "`n") + "`n") -TimeoutSec 300
+        $hashes = @($hh.Out -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+        if ($hh.Code -eq 0 -and $hashes.Count -eq $paths.Count) {
+          for ($i = 0; $i -lt $paths.Count; $i++) { if ($hashes[$i] -eq $blobs[$i]) { Remove-Item -LiteralPath (Join-Path $Repo $paths[$i]) -Force; $removed++ } }
+        } else { Write-Host '[WARN] could not hash the added files: they are left in place' -ForegroundColor Yellow }
       }
-      Write-Host '[OK] original ZIP files restored'
+      Write-Host "[OK] $removed file(s) added by the conversion removed (unchanged ones only)"
     }
+    Restore-UserConflicts
     $g = Join-Path $Repo '.git'
     if (Test-Path -LiteralPath $g) { Move-Item -LiteralPath $g -Destination (Join-Path $Repo ".git.rolledback-$ts") -Force; Write-Host "[OK] .git renamed to .git.rolledback-$ts" }
   } else {
@@ -121,7 +144,7 @@ try {
   $nmBak = if ($rec.nodeModulesBackup) { [string]$rec.nodeModulesBackup } else { $null }
   if ($nmBak -and (Test-Path -LiteralPath $nmBak)) {
     if (Test-Path -LiteralPath $nm) { Remove-Item -LiteralPath $nm -Recurse -Force }
-    Move-Item -LiteralPath $nmBak -Destination $nm -Force
+    Move-NtisDirectory -From $nmBak -To $nm
     Write-Host '[OK] previous node_modules put back (no download needed)'
   } elseif (-not $rec.nodeModulesMoved -and $rec.status -in @('started', 'failed') -and (Test-Path -LiteralPath $nm)) {
     Write-Host '[SKIP] node_modules was never replaced'
@@ -172,6 +195,8 @@ try {
   exit 0
 } catch {
   Write-Host "[FAIL] rollback: $($_.Exception.Message)" -ForegroundColor Red
+  Write-Host "[FAIL] The services are STOPPED and the code may be in a mixed state. To recover by hand: fix the cause above and run this script again (10-rollback.ps1 -To $ts), then deploy\windows\05-start.ps1." -ForegroundColor Red
+  if (Test-Path -LiteralPath (Join-Path $backupDir 'tracked-changes.patch')) { Write-Host "[INFO] your local changes to tracked files are in $backupDir\tracked-changes.patch: reapply with  git apply `"$backupDir\tracked-changes.patch`"" }
   try { Set-RecField 'rollbackError' $_.Exception.Message; Save-RecordFile } catch { }
   exit 1
 }
