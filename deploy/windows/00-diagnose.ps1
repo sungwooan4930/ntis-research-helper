@@ -28,7 +28,7 @@ $dataDir = $null
 if (Test-Path -LiteralPath $ConfigPath) {
   try {
     $cfg = Get-Content -LiteralPath $ConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ($cfg.dataDir) { $dataDir = ([string]$cfg.dataDir).Replace('%USERPROFILE%', $env:USERPROFILE).Replace('%userprofile%', $env:USERPROFILE) }
+    if ($cfg.dataDir) { $dataDir = [Environment]::ExpandEnvironmentVariables([string]$cfg.dataDir) }
   } catch { $dataDir = $null }
 }
 if (-not $dataDir) { $dataDir = Join-Path $env:USERPROFILE 'NTISHelper' }
@@ -136,20 +136,35 @@ if (-not $smi) {
 } else {
   $q = Invoke-Capture -File $smi.Source -ArgString '--query-gpu=name,memory.total,memory.free,driver_version --format=csv,noheader,nounits' -TimeoutSec 20
   if ($q.ok -and $q.exitCode -eq 0 -and $q.text) {
-    $line = ($q.text -split "`r?`n")[0]
-    $f = @($line -split ',' | ForEach-Object { $_.Trim() })
-    if ($f.Count -ge 4) {
+    $gpus = @()
+    foreach ($line in ($q.text -split "`r?`n")) {
+      $f = @($line -split ',' | ForEach-Object { $_.Trim() })
+      if ($f.Count -lt 4) { continue }
+      $tot = 0; $free = 0
+      $okT = [int]::TryParse($f[1], [ref]$tot)
+      $okF = [int]::TryParse($f[2], [ref]$free)
+      $gpus += [ordered]@{ name = $f[0]; vramTotalMiB = $(if ($okT) { $tot } else { $null }); vramFreeMiB = $(if ($okF) { $free } else { $null }); driverVersion = $f[3] }
+    }
+    if ($gpus.Count -gt 0) {
       $gpu.available = $true
-      $gpu.name = $f[0]
-      $gpu.vramTotalMiB = [int]$f[1]
-      $gpu.vramFreeMiB = [int]$f[2]
-      $gpu.driverVersion = $f[3]
-    } else { $gpu.reason = "unexpected nvidia-smi output: $line" }
+      $gpu.name = $gpus[0].name
+      $gpu.vramTotalMiB = $gpus[0].vramTotalMiB
+      $gpu.vramFreeMiB = $gpus[0].vramFreeMiB
+      $gpu.driverVersion = $gpus[0].driverVersion
+      $gpu.all = $gpus
+    } else { $gpu.reason = "unexpected nvidia-smi output: $($q.text)" }
   } else {
     $gpu.reason = if ($q.reason) { $q.reason } else { "nvidia-smi query failed (exit $($q.exitCode)): $($q.text)" }
   }
   $h = Invoke-Capture -File $smi.Source -ArgString '' -TimeoutSec 20
   if ($h.ok -and $h.text -match 'CUDA Version:\s*([0-9]+\.[0-9]+)') { $gpu.driverCudaVersion = $Matches[1] }
+}
+if (-not $gpu.available) {
+  # Fallback: name and driver only (no VRAM info; Win32 AdapterRAM is unreliable above 4 GB).
+  try {
+    $vc = @(Get-CimInstance Win32_VideoController -ErrorAction Stop | ForEach-Object { [ordered]@{ name = $_.Name; driverVersion = $_.DriverVersion } })
+    $gpu.fallbackAdapters = $vc
+  } catch { $gpu.fallbackError = $_.Exception.Message }
 }
 $diag.gpu = $gpu
 
@@ -161,10 +176,13 @@ $diag.tools = [ordered]@{
 }
 
 # ---- file search (bounded) ----
-$skipRe = '^(?i)(Windows|Program Files.*|\$Recycle\.Bin|System Volume Information|node_modules|\.git)$'
-$deadline = $startedAt.AddSeconds($MaxSearchSeconds)
+$skipRe = '^(?i)(Windows|Program Files.*|ProgramData|\$WinREAgent|Recovery|\$Recycle\.Bin|System Volume Information|node_modules|\.git)$'
+$deadline = (Get-Date).AddSeconds($MaxSearchSeconds)
 $searchSw = [System.Diagnostics.Stopwatch]::StartNew()
 $truncated = $false
+$skippedReparse = New-Object System.Collections.ArrayList
+$skippedReparseCount = 0
+$tempRe = '(?i)\\AppData\\Local\\Temp(\\|$)'
 $visited = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
 $ggufFiles = New-Object System.Collections.ArrayList
 $llamaFiles = New-Object System.Collections.ArrayList
@@ -190,26 +208,58 @@ foreach ($root in $roots) {
       if ($fi.Name -ieq 'llama-server.exe') { [void]$llamaFiles.Add($fi) } else { [void]$ggufFiles.Add($fi) }
     }
     if ($item.d -lt $root.depth) {
-      $subs = @(Get-ChildItem -LiteralPath $dir -Directory -Force -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name -notmatch $skipRe -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) })
+      $allSubs = @(Get-ChildItem -LiteralPath $dir -Directory -Force -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -notmatch $skipRe -and $_.FullName -notmatch $tempRe })
+      $subs = @()
+      foreach ($sd in $allSubs) {
+        if ($sd.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+          $skippedReparseCount++
+          if ($skippedReparse.Count -lt 20) { [void]$skippedReparse.Add($sd.FullName) }
+        } else { $subs += $sd }
+      }
       foreach ($s in $subs) { $queue.Enqueue(@{ path = $s.FullName; d = $item.d + 1 }) }
     }
   }
 }
 $searchSw.Stop()
 
-$models = @(); $loras = @()
+$models = @(); $loras = @(); $smallGguf = @()
+$loraCap = 2GB
+$hashBudget = [System.Diagnostics.Stopwatch]::StartNew()
+$hashBudgetSec = 120
+
+function Test-GgufAdapter([string]$path) {
+  # Reads at most the first 64 KB looking for general.type = adapter in the GGUF header.
+  try {
+    $fs = [System.IO.File]::Open($path, 'Open', 'Read', 'ReadWrite')
+    try {
+      $buf = New-Object byte[] 65536
+      $n = $fs.Read($buf, 0, $buf.Length)
+    } finally { $fs.Dispose() }
+    if ($n -lt 8) { return $false }
+    $txt = [System.Text.Encoding]::ASCII.GetString($buf, 0, $n)
+    return ($txt.Contains('general.type') -and $txt.Contains('adapter'))
+  } catch { return $false }
+}
+
 foreach ($f in $ggufFiles) {
-  $isLora = ($f.Name -match '(?i)lora') -or ($f.Length -lt 1GB)
+  $isLora = ($f.Name -match '(?i)lora|adapter')
+  if (-not $isLora -and $f.Length -lt 1GB) { $isLora = Test-GgufAdapter $f.FullName }
   $rec = [ordered]@{
     name = $f.Name; path = $f.FullName; sizeBytes = $f.Length; sizeGB = [math]::Round($f.Length / 1GB, 3)
-    modified = $f.LastWriteTime.ToString('o'); kind = if ($isLora) { 'lora' } else { 'model' }
+    modified = $f.LastWriteTime.ToString('o')
   }
   if ($isLora) {
-    try { $rec.sha256 = (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256 -ErrorAction Stop).Hash.ToLower() }
-    catch { $rec.sha256 = $null; $rec.sha256Error = $_.Exception.Message }
+    $rec.kind = 'lora'
+    if ($f.Length -gt $loraCap) { $rec.sha256 = $null; $rec.sha256Skipped = 'larger than 2 GB cap' }
+    elseif ($hashBudget.Elapsed.TotalSeconds -gt $hashBudgetSec) { $rec.sha256 = $null; $rec.sha256Skipped = 'total hashing time budget (120 s) exhausted' }
+    else {
+      try { $rec.sha256 = (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256 -ErrorAction Stop).Hash.ToLower() }
+      catch { $rec.sha256 = $null; $rec.sha256Skipped = $_.Exception.Message }
+    }
     $loras += $rec
-  } else { $models += $rec }
+  } elseif ($f.Length -lt 1GB) { $rec.kind = 'small-gguf'; $smallGguf += $rec }
+  else { $rec.kind = 'model'; $models += $rec }
 }
 
 $servers = @()
@@ -232,9 +282,13 @@ $diag.search = [ordered]@{
   maxSearchSeconds = $MaxSearchSeconds
   elapsedSeconds = [math]::Round($searchSw.Elapsed.TotalSeconds, 1)
   truncated = $truncated
+  skippedReparsePointCount = $skippedReparseCount
+  skippedReparsePoints = @($skippedReparse)
+  skippedNote = 'Reparse-point dirs (OneDrive, junctions) are not followed; pass them via -SearchPaths if models live there.'
 }
 $diag.models = $models
 $diag.loras = $loras
+$diag.smallGguf = $smallGguf
 $diag.llamaServers = $servers
 
 # ---- write ----
@@ -255,7 +309,7 @@ foreach ($t in 'node', 'git', 'winget') {
   $x = $diag.tools[$t]
   if ($x.found) { Write-Host ("{0,-8}: {1}" -f $t, $x.version) } else { Write-Host ("{0,-8}: not installed" -f $t) }
 }
-Write-Host ("Models  : {0}   LoRAs: {1}   llama-server: {2}" -f $models.Count, $loras.Count, $servers.Count)
+Write-Host ("Models  : {0}   LoRAs: {1}   small-gguf: {2}   llama-server: {3}" -f $models.Count, $loras.Count, $smallGguf.Count, $servers.Count)
 foreach ($s in $servers) { Write-Host ("  llama-server {0} -> {1}" -f $s.path, $s.version) }
 Write-Host ("Search  : {0}s{1}" -f $diag.search.elapsedSeconds, $(if ($truncated) { ' (TRUNCATED - use -SearchPaths or raise -MaxSearchSeconds)' } else { '' }))
 Write-Host ("Output  : {0}" -f $outFile)
