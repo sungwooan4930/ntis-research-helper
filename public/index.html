@@ -107,6 +107,7 @@
       </div>
       <textarea id="evalContent" rows="10" placeholder="연구과제 내용을 입력하세요..."></textarea>
       <div class="input-aux"><button type="button" id="evalExample" class="aux-btn">예시 채우기</button><span class="char-count" id="evalCount">0자</span></div>
+      <div class="cloud-consent"><label><input type="checkbox" id="evalAllowCloud"> 운영자 AI 서버가 응답하지 않을 때 외부 무료 AI(Groq 등)로 처리하는 것을 허용합니다.</label><p class="cloud-notice">개인정보·기관 기밀·특허 출원 전 정보는 입력하지 마세요. 결과는 공식 NTIS 평가가 아닌 AI 참고 결과입니다.</p></div>
       <button id="evalBtn">평가 요청</button>
       <div id="evalResult" class="result"></div>
     </section>
@@ -142,6 +143,7 @@
 
       <textarea id="reviewContent" rows="8" placeholder="연구과제 신청서 내용을 붙여넣으세요..."></textarea>
       <div class="input-aux"><button type="button" id="reviewExample" class="aux-btn">예시 채우기</button><span class="char-count" id="reviewCount">0자</span></div>
+      <div class="cloud-consent"><label><input type="checkbox" id="reviewAllowCloud"> 운영자 AI 서버가 응답하지 않을 때 외부 무료 AI(Groq 등)로 처리하는 것을 허용합니다.</label><p class="cloud-notice">개인정보·기관 기밀·특허 출원 전 정보는 입력하지 마세요. 결과는 공식 NTIS 평가가 아닌 AI 참고 결과입니다.</p></div>
       <button id="reviewBtn">리뷰 요청</button>
       <div id="reviewResult" class="result"></div>
     </section>
@@ -152,7 +154,7 @@
   <!-- 로딩 오버레이 -->
   <div id="loading" class="loading hidden">
     <div class="spinner"></div>
-    <p>처리 중입니다...</p>
+    <p id="loadingText">처리 중입니다...</p>
   </div>
 
   <!-- 푸터 -->

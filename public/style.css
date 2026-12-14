@@ -650,3 +650,9 @@ footer a:hover {
 .assist-chips { display: flex; flex-wrap: wrap; gap: 0.4rem; width: 100%; }
 .assist-chips .chip { padding: 0.35rem 0.7rem; background: #eff6ff; color: #1e40af; border: 1px solid #bfdbfe; border-radius: 999px; font-size: 0.85rem; cursor: pointer; }
 .assist-chips .chip:hover { background: #dbeafe; }
+
+/* 외부 AI 처리 동의 */
+.cloud-consent { margin: 0 0 0.8rem; font-size: 0.82rem; color: #64748b; }
+.cloud-consent label { display: flex; align-items: flex-start; gap: 0.4rem; cursor: pointer; }
+.cloud-consent input[type="checkbox"] { margin: 0.2rem 0 0; flex: none; width: auto; }
+.cloud-notice { margin: 0.3rem 0 0; font-size: 0.8rem; color: #64748b; }

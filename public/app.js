@@ -27,7 +27,11 @@ tabs.forEach((tab) => {
 // ===== 유틸리티 함수 =====
 
 /** 로딩 표시/숨김 */
-function showLoading() { $loading.classList.remove('hidden'); }
+function showLoading(msg) {
+  const $t = document.getElementById('loadingText');
+  if ($t) $t.textContent = msg || '처리 중입니다...';
+  $loading.classList.remove('hidden');
+}
 function hideLoading() { $loading.classList.add('hidden'); }
 
 /** 에러 메시지 HTML 생성 */
@@ -308,16 +312,16 @@ document.getElementById('evalBtn').addEventListener('click', async () => {
     return;
   }
 
-  showLoading();
+  showLoading('연구계획서를 분석하고 있습니다.');
   try {
     const res = await fetch('/api/evaluate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ content }),
+      body: JSON.stringify({ content, allowCloud: document.getElementById('evalAllowCloud').checked }),
     });
     const data = await res.json();
 
-    if (!res.ok) throw new Error(data.error);
+    if (!res.ok) throw new Error(data.error || (res.status === 429 ? '현재 요청이 많습니다. 잠시 후 다시 시도해 주세요.' : '요청 처리 중 오류가 발생했습니다.'));
     checkDemo(data);
     lastEval = data;
 
@@ -449,16 +453,16 @@ document.getElementById('reviewBtn').addEventListener('click', async () => {
     return;
   }
 
-  showLoading();
+  showLoading('연구계획서를 분석하고 있습니다.');
   try {
     const res = await fetch('/api/review', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ content }),
+      body: JSON.stringify({ content, allowCloud: document.getElementById('reviewAllowCloud').checked }),
     });
     const data = await res.json();
 
-    if (!res.ok) throw new Error(data.error);
+    if (!res.ok) throw new Error(data.error || (res.status === 429 ? '현재 요청이 많습니다. 잠시 후 다시 시도해 주세요.' : '요청 처리 중 오류가 발생했습니다.'));
     checkDemo(data);
     lastReview = data;
 
