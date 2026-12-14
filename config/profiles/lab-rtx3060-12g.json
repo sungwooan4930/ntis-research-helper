@@ -8,5 +8,27 @@
   "moeCacheMib": 1024,
   "fit": true,
   "extraArgs": [],
-  "minFreeVramMib": 10000
+  "minFreeVramMib": 10000,
+  "grid": {
+    "ctx": [
+      65536,
+      32768,
+      16384
+    ],
+    "kv": [
+      "q8_0",
+      "f16"
+    ],
+    "ub": [
+      1024,
+      512
+    ],
+    "nCpuMoe": [
+      null
+    ],
+    "parallel": [
+      1,
+      2
+    ]
+  }
 }
