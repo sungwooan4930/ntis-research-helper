@@ -44,6 +44,17 @@ test('gateway: start refuses HOST=0.0.0.0', () => {
   assert.throws(() => startGateway({ HOST: '::', PORT: '0', GATEWAY_API_KEY: 'k' }), /HOST/);
 });
 
+test('gateway: start refuses a non-loopback LLAMA_BASE_URL host', () => {
+  const base = { HOST: '127.0.0.1', PORT: '0', GATEWAY_API_KEY: 'k' };
+  for (const url of ['http://192.168.0.10:9931/v1', 'https://api.example.com/v1', 'http://0.0.0.0:9931/v1', 'http://127.0.0.1.example.com/v1', 'http://[::]:9931/v1']) {
+    assert.throws(() => startGateway({ ...base, LLAMA_BASE_URL: url }), /LLAMA_BASE_URL host/, url);
+  }
+  for (const url of ['http://127.0.0.1:9931/v1', 'http://localhost:9931/v1', 'http://LOCALHOST:9931/v1', 'http://[::1]:9931/v1']) {
+    const server = startGateway({ ...base, LLAMA_BASE_URL: url });
+    server.close();
+  }
+});
+
 test('gateway: start refuses empty GATEWAY_API_KEY', () => {
   assert.throws(() => startGateway({ HOST: '127.0.0.1', PORT: '0' }), /GATEWAY_API_KEY/);
   assert.throws(() => startGateway({ HOST: '127.0.0.1', PORT: '0', GATEWAY_API_KEY: '   ' }), /GATEWAY_API_KEY/);

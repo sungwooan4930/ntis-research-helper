@@ -248,11 +248,17 @@ function validateConfig(config) {
     throw new Error(`HOST must be one of ${ALLOWED_HOSTS.join(', ')} (got "${config.host}")`);
   }
   if (!config.gatewayApiKey) throw new Error('GATEWAY_API_KEY must be set');
+  let u;
   try {
-    const u = new URL(config.llamaBaseUrl);
+    u = new URL(config.llamaBaseUrl);
     if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('protocol');
   } catch (_) {
     throw new Error('LLAMA_BASE_URL is invalid');
+  }
+  // 요청 원문은 이 주소로만 간다: llama-server는 같은 PC의 루프백이어야 한다(.env 오타로 외부 전송 방지).
+  const llamaHost = u.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  if (!ALLOWED_HOSTS.includes(llamaHost)) {
+    throw new Error(`LLAMA_BASE_URL host must be one of ${ALLOWED_HOSTS.join(', ')} (got "${u.hostname}")`);
   }
 }
 
