@@ -217,7 +217,8 @@ test('gateway: input length counts code points; env overrides limit', async () =
     assert.strictEqual(res.status, 200);
   });
   await withGateway({ env: { MAX_KEYWORD_INPUT_CHARS: '10' } }, async ({ base, llama: l }) => {
-    await expectError(await postTask(base, task('keywords', '가'.repeat(11))), 413, 'INPUT_TOO_LONG');
+    const jl = await expectError(await postTask(base, task('keywords', '가'.repeat(11))), 413, 'INPUT_TOO_LONG');
+    assert.strictEqual(jl.error.limitChars, 10);
     assert.strictEqual((await postTask(base, task('keywords', '가'.repeat(10)))).status, 200);
     assert.strictEqual(l.taskCalls().length, 1);
   });
@@ -595,4 +596,39 @@ test('gateway: /health without /props → nCtx null, static limits', async () =>
     assert.strictEqual(j.nCtx, null);
     assert.deepStrictEqual(j.effectiveMaxChars, { evaluation: 15000, review: 20000, keywords: 3000 });
   });
+});
+
+// ---------- 통합 KV 풀 분할 ----------
+
+const poolProps = (nCtx, slots) => () => new Response(JSON.stringify({ default_generation_settings: { n_ctx: nCtx }, total_slots: slots }), { status: 200 });
+
+async function nCtxFor({ props, env }) {
+  const llama = fakeLlama();
+  llama.setProps(props);
+  let v;
+  await withGateway({ llama, env }, async ({ base }) => {
+    v = (await (await fetch(`${base}/health`, { headers: auth() })).json()).nCtx;
+  });
+  return v;
+}
+
+test('gateway: unified KV, n_ctx 16384, 2 slots, maxConcurrent 2 → 8192 per request', async () => {
+  assert.strictEqual(await nCtxFor({ props: poolProps(16384, 2), env: { MAX_CONCURRENT_REQUESTS: '2' } }), 8192);
+});
+
+test('gateway: LLAMA_KV_UNIFIED=false → no division (16384)', async () => {
+  assert.strictEqual(await nCtxFor({ props: poolProps(16384, 2), env: { LLAMA_KV_UNIFIED: 'false' } }), 16384);
+});
+
+test('gateway: total_slots 1 → no division; missing total_slots → maxConcurrent', async () => {
+  assert.strictEqual(await nCtxFor({ props: poolProps(16384, 1), env: {} }), 16384);
+  const noSlots = () => new Response(JSON.stringify({ default_generation_settings: { n_ctx: 16384 } }), { status: 200 });
+  assert.strictEqual(await nCtxFor({ props: noSlots, env: { MAX_CONCURRENT_REQUESTS: '2' } }), 8192);
+  assert.strictEqual(await nCtxFor({ props: poolProps(65536, 4), env: {} }), 32768);
+});
+
+test('gateway: only literal false disables unified', () => {
+  assert.strictEqual(loadGatewayConfig({ LLAMA_KV_UNIFIED: 'false' }).kvUnified, false);
+  assert.strictEqual(loadGatewayConfig({ LLAMA_KV_UNIFIED: '0' }).kvUnified, true);
+  assert.strictEqual(loadGatewayConfig({}).kvUnified, true);
 });

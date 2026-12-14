@@ -51,12 +51,18 @@ function createContextProbe({ config, fetchImpl = fetch, now = Date.now }) {
       const j = await res.json();
       // default_generation_settings.n_ctx 는 슬롯(요청)당 컨텍스트다(live 확인).
       const n = j && j.default_generation_settings && j.default_generation_settings.n_ctx;
-      return Number.isInteger(n) && n > 0 ? n : null;
+      if (!(Number.isInteger(n) && n > 0)) return null;
+      // 통합 KV 풀(kv_unified): 슬롯들이 n_ctx 하나를 공유하므로 동시 요청 수만큼 나눠 요청당 예산으로 삼는다.
+      // total_slots 누락 시 maxConcurrent로 간주. 비통합이면 n_ctx가 이미 슬롯당 값이다.
+      if (!config.kvUnified) return n;
+      const slots = Number.isInteger(j.total_slots) && j.total_slots > 0 ? j.total_slots : config.maxConcurrent;
+      return Math.floor(n / Math.max(1, Math.min(slots, config.maxConcurrent)));
     } catch (_) {
       return null;
     }
   }
 
+  // 요청당 사용 가능 컨텍스트(토큰). 통합 KV면 풀을 동시 요청 수로 나눈 값.
   async function getNCtx() {
     if (now() - cache.at < cache.ttl) return cache.value;
     if (!inflight) {

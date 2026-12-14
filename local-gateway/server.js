@@ -66,6 +66,7 @@ function loadGatewayConfig(env = {}) {
     modelAlias: str(env.LLAMA_MODEL_ALIAS) || DEFAULT_MODEL_ALIAS,
     gatewayApiKey: str(env.GATEWAY_API_KEY),
     maxConcurrent: posInt(env.MAX_CONCURRENT_REQUESTS, 2),
+    kvUnified: str(env.LLAMA_KV_UNIFIED).toLowerCase() !== 'false', // 기본 true(보수적): 리터럴 false만 해제
     maxQueue: posInt(env.MAX_QUEUE_SIZE, 4),
     maxQueueWaitMs: posInt(env.MAX_QUEUE_WAIT_MS, 10000),
     maxInputChars,
@@ -118,7 +119,7 @@ function createGatewayApp({ config, fetchImpl = fetch }) {
   app.get('/health', async (req, res) => {
     if (!isAuthorized(req.headers.authorization, config.gatewayApiKey)) return res.json({ status: 'ok' });
     try {
-      return res.json({ status: 'ok', ...(await probe.effectiveMaxChars()) });
+      return res.json({ status: 'ok', ...(await probe.effectiveMaxChars()) /* nCtx = 요청당 컨텍스트(통합 KV면 풀/동시 요청 수) */ });
     } catch (_) {
       return res.json({ status: 'ok' });
     }
@@ -177,7 +178,7 @@ function createGatewayApp({ config, fetchImpl = fetch }) {
     if (typeof text !== 'string' || text.trim() === '') return sendError(res, 'INPUT_INVALID');
     const limit = config.maxInputChars[task];
     if ([...text].length > limit) {
-      return sendError(res, 'INPUT_TOO_LONG', `입력은 최대 ${limit.toLocaleString('en-US')}자까지 가능합니다.`);
+      return sendError(res, 'INPUT_TOO_LONG', `입력은 최대 ${limit.toLocaleString('en-US')}자까지 가능합니다.`, { limitChars: limit });
     }
 
     const { signal } = ctx.controller;

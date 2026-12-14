@@ -100,7 +100,7 @@ function sendAIError(res, err, { invalidMessage }) {
     case 'INPUT_TOO_LONG':
       // provider가 알려 준 실제 한도(limit + provider)면 AI 서버 기준 문구, 정적 한도(오케스트레이터)는 기존 문구 유지
       if (Number.isFinite(err.limit) && err.provider) {
-        return res.status(413).json({ error: `현재 AI 서버 기준 최대 약 ${err.limit.toLocaleString()}자까지 분석할 수 있습니다.` });
+        return res.status(413).json({ error: `현재 AI 서버 기준 최대 약 ${err.limit.toLocaleString('en-US')}자까지 분석할 수 있습니다.` });
       }
       return res.status(413).json({ error: err.message });
     case 'OVERLOADED': return res.status(429).json({ error: '현재 요청이 많습니다. 잠시 후 다시 시도해 주세요.' });
