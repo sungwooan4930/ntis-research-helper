@@ -133,7 +133,7 @@ test('ai route: over-limit input → 413 before any provider call', async () => 
   }];
   const orchestrator = createOrchestrator({
     descriptors, breaker: new CircuitBreaker(), limiter: new Limiter({ maxConcurrent: 2, maxQueue: 2, maxWaitMs: 1000 }),
-    config: { aiEnabled: true, totalTimeoutMs: 65000 },
+    config: { aiEnabled: true, totalTimeoutMs: 90000 },
   });
   await withServer({ orchestrator }, async (base) => {
     const r = await post(base, '/api/evaluate', { content: 'a'.repeat(15001) });

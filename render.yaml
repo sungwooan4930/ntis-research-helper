@@ -49,7 +49,7 @@ services:
       - key: AI_GLOBAL_CONCURRENCY
         value: 8
       - key: AI_TOTAL_TIMEOUT_MS
-        value: 65000
+        value: 90000
       - key: GEMINI_ENABLED
         value: false
       - key: LOG_REQUEST_BODY

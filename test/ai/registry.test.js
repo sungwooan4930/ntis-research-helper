@@ -17,7 +17,7 @@ test('빈 env: aiEnabled true, 모든 provider disabled', () => {
   assert.deepStrictEqual(cfg.order, ['local', 'groq', 'openrouter']);
   assert.strictEqual(cfg.defaultPrivacyMode, 'local_only');
   assert.strictEqual(cfg.globalConcurrency, 8);
-  assert.strictEqual(cfg.totalTimeoutMs, 65000);
+  assert.strictEqual(cfg.totalTimeoutMs, 90000);
   assert.strictEqual(cfg.groq.model, 'qwen/qwen3.8-27b');
   assert.strictEqual(cfg.openrouter.model, 'nvidia/nemotron-3.5-super-vl:free');
   const reg = buildRegistry(cfg);

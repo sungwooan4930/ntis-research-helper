@@ -20,9 +20,9 @@ const MODEL_ALIAS = 'ntis-local-qwen4';
 const LLAMA_KEY = fs.readFileSync('C:\\LocalLLM\\secrets\\llama-api-key.txt', 'utf8').trim();
 const LLAMA_LOG = 'C:\\LocalLLM\\logs\\llama-server.err.log';
 const BENCH_DIR = 'C:\\LocalLLM\\bench';
-const TASK_NAMES = ['evaluation', 'review'];
+let TASK_NAMES = ['evaluation', 'review'];
 const DIRECT_LEVELS = [1, 2, 4];
-const GATEWAY_LEVELS = [1, 2, 4, 8, 16];
+let GATEWAY_LEVELS = [1, 2, 4, 8, 16];
 
 function readEnvValue(name) {
   const m = fs.readFileSync(path.join(ROOT, 'local-gateway', '.env'), 'utf8').match(new RegExp(`^${name}=(.*)$`, 'm'));
@@ -115,6 +115,7 @@ async function directRequest(task, text, signal) {
     r.latencyMs = performance.now() - t0;
     r.ok = true;
     r.ttftMs = tFirst != null ? tFirst - t0 : null;
+    r.finishReason = finish || null;
     r.outTokens = usage && Number.isFinite(usage.completion_tokens) ? usage.completion_tokens : chunks;
     if (tFirst != null && tLast > tFirst && r.outTokens > 1) r.tps = (r.outTokens - 1) / ((tLast - tFirst) / 1000);
     try { validateOutput(task, content, { finishReason: finish }); r.valid = true; } catch { r.valid = false; }
@@ -197,34 +198,54 @@ async function runLevel(mode, task, concurrency, gwKey) {
 }
 
 // ---------- 취소 후 회수 ----------
+async function slotsState() {
+  try {
+    const res = await fetch(`${LLAMA}/slots`, { headers: { Authorization: `Bearer ${LLAMA_KEY}` }, signal: AbortSignal.timeout(3000) });
+    if (!res.ok) return { status: res.status };
+    const arr = await res.json();
+    if (!Array.isArray(arr)) return { status: res.status, unexpected: true };
+    return { status: 200, busy: arr.filter((x) => x.is_processing).length, total: arr.length };
+  } catch { return { status: 0 }; }
+}
 async function cancellationRecovery() {
+  const first = await slotsState();
+  if (first.status !== 200) { const o = { measurable: false, reason: `/slots status ${first.status}` }; console.log(JSON.stringify({ cancellationRecovery: o })); return o; }
   const ac = new AbortController();
   const inflight = directRequest('review', fixtures[0], ac.signal);
-  await sleep(4000); // 생성이 진행 중인 시점에서 중단
+  await sleep(4000);
+  const busyBefore = (await slotsState()).busy;
   const tAbort = performance.now();
   ac.abort();
   await inflight;
-  // 짧은 새 요청이 완료될 때까지의 시간
-  const body = { model: MODEL_ALIAS, messages: [{ role: 'user', content: '1+1은? 숫자만 답하세요.' }], max_tokens: 8, temperature: 0, chat_template_kwargs: { enable_thinking: false } };
-  let ok = false;
+  let idleMs = null;
   while (performance.now() - tAbort < 60000) {
-    try {
-      const res = await fetch(`${LLAMA}/v1/chat/completions`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${LLAMA_KEY}` },
-        body: JSON.stringify(body), signal: AbortSignal.timeout(30000),
-      });
-      if (res.ok) { await res.json(); ok = true; break; }
-    } catch { /* retry */ }
-    await sleep(200);
+    const st = await slotsState();
+    if (st.status === 200 && st.busy === 0) { idleMs = round(performance.now() - tAbort, 0); break; }
+    await sleep(50);
   }
-  const ms = round(performance.now() - tAbort, 0);
-  console.log(JSON.stringify({ cancellationRecovery: { recovered: ok, msUntilFreshRequestCompleted: ms } }));
-  return { recovered: ok, msUntilFreshRequestCompleted: ms };
+  const o = { measurable: true, busySlotsBeforeAbort: busyBefore, msUntilAllSlotsIdle: idleMs, pollIntervalMs: 50 };
+  console.log(JSON.stringify({ cancellationRecovery: o }));
+  return o;
+}
+
+// 리뷰 504 원인 진단: 같은 고정 입력(앞 6건)을 direct(스트리밍)와 gateway로 각각 순차 실행해 출력 토큰·finish_reason·지연을 비교
+async function diagnose() {
+  const gwKey = readEnvValue('GATEWAY_API_KEY');
+  const rows = [];
+  for (let i = 0; i < 6; i++) {
+    const d = await directRequest('review', fixtures[i]);
+    const g = await gatewayRequest('review', fixtures[i], `diag-${i}-${Date.now()}`, gwKey);
+    const row = { fixture: i, direct: { latencyMs: round(d.latencyMs, 0), outTokens: d.outTokens, finishReason: d.finishReason, valid: d.valid },
+      gateway: { status: g.status, latencyMs: round(g.latencyMs, 0), outTokens: g.outTokens, serviceMs: g.serviceMs } };
+    console.log(JSON.stringify(row)); rows.push(row);
+  }
+  return rows;
 }
 
 async function main() {
   const mode = process.argv[2] || 'all';
-  if (!['direct', 'gateway', 'all'].includes(mode)) throw new Error('mode: direct | gateway | all');
+  if (!['direct', 'gateway', 'all', 'review-gw', 'cancel', 'diagnose'].includes(mode)) throw new Error('mode: direct | gateway | all | review-gw | cancel | diagnose');
+  if (mode === 'review-gw') { TASK_NAMES = ['review']; GATEWAY_LEVELS = [1, 2]; }
   const out = { startedAt: new Date().toISOString(), fixtures: fixtures.length, maxConcurrentRequestsEnv: readEnvValue('MAX_CONCURRENT_REQUESTS'), levels: [] };
   const offset0 = logSize();
 
@@ -233,7 +254,9 @@ async function main() {
     for (const task of TASK_NAMES) for (const c of DIRECT_LEVELS) out.levels.push(await runLevel('direct', task, c));
     out.cancellationRecovery = await cancellationRecovery();
   }
-  if (mode === 'gateway' || mode === 'all') {
+  if (mode === 'cancel') out.cancellationRecovery = await cancellationRecovery();
+  if (mode === 'diagnose') out.diagnose = await diagnose();
+  if (mode === 'gateway' || mode === 'all' || mode === 'review-gw') {
     const gwKey = readEnvValue('GATEWAY_API_KEY');
     await gatewayRequest('evaluation', fixtures[0], `warm-${Date.now()}`, gwKey);
     for (const task of TASK_NAMES) for (const c of GATEWAY_LEVELS) { out.levels.push(await runLevel('gateway', task, c, gwKey)); await sleep(1500); }

@@ -11,7 +11,7 @@ test('tasks: limits', () => {
   assert.strictEqual(TASKS.review.maxOutputTokens, 2560);
   assert.strictEqual(TASKS.keywords.maxOutputTokens, 256);
   assert.deepStrictEqual(TASKS.evaluation.timeouts, { local: 30000, cloud: 25000 });
-  assert.deepStrictEqual(TASKS.review.timeouts, { local: 40000, cloud: 30000 });
+  assert.deepStrictEqual(TASKS.review.timeouts, { local: 55000, cloud: 30000 });
   assert.deepStrictEqual(TASKS.keywords.timeouts, { local: 5000, cloud: 10000 });
   assert.strictEqual(PROMPT_VERSION, '1');
   assert.ok(isAllowedTask('review'));

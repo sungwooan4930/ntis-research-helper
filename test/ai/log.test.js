@@ -64,7 +64,7 @@ test('log: orchestrator prints exactly one metadata line per run (success and fa
     descriptors: [{ id: 'local', provider, enabled: true, disabledReason: null, cost: 'free', privacyVerified: true, capabilities: {} }],
     breaker: new CircuitBreaker(),
     limiter: new Limiter({ maxConcurrent: 1, maxQueue: 0 }),
-    config: { aiEnabled: true, totalTimeoutMs: 65000 },
+    config: { aiEnabled: true, totalTimeoutMs: 90000 },
   });
   const okLines = await capture(async () => {
     const r = await orch.run({ task: 'evaluation', text: SECRET_TEXT, requestId: 'req-1' }).catch((e) => e);
