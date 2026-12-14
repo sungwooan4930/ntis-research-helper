@@ -2,21 +2,25 @@
 
 // review 작업 실패 진단: llama-server에 직접(Gateway 우회) 비스트리밍으로 요청하고
 // finish_reason · completion_tokens · 필드별 항목 수/문자열 길이 "숫자만" 기록한다. 모델 출력 텍스트는 저장·출력하지 않는다.
-//   node scripts/diagnose-review.js [task=review] [count=30] [variant=current]
+//   node scripts/diagnose-review.js [task=review] [count=30] [variant=current] [--config <path>] [--out <file>]
+// 포트·키(secretsDir)·결과 폴더는 설정(기본 <repo>/config/local.json)에서 읽는다. 환경변수 CONC=동시 요청 수.
 // variant: current(현재 코드의 buildRequestBody) | pp<번호>(presence_penalty 덮어쓰기, 예: pp1.5)
-// 결과 JSON: C:\LocalLLM\bench\diagnose-<task>-<variant>-<timestamp>.json
+// 결과 JSON: --out 또는 <dataDir>\bench\diagnose-<task>-<variant>-<timestamp>.json
 
 const fs = require('node:fs');
 const path = require('node:path');
 const { buildRequestBody } = require('../local-gateway/inference');
 const { validateOutput } = require('../lib/ai/validator');
 const { TASKS } = require('../lib/ai/tasks');
+const { parseCliArgs, loadRunContext, tsStamp, writeJsonAtomic } = require('../deploy/lib/run-context');
 
-const task = process.argv[2] || 'review';
-const count = Number(process.argv[3]) || 30;
-const variant = process.argv[4] || 'current';
-const LLAMA = 'http://127.0.0.1:9931';
-const KEY = fs.readFileSync('C:\\LocalLLM\\secrets\\llama-api-key.txt', 'utf8').trim();
+const { args: posArgs, flags } = parseCliArgs(process.argv.slice(2));
+const task = posArgs[0] || 'review';
+const count = Number(posArgs[1]) || 30;
+const variant = posArgs[2] || 'current';
+const C = loadRunContext(flags);
+const LLAMA = C.llamaUrl;
+const KEY = C.llamaKey;
 const dir = path.join(__dirname, '..', 'test', 'fixtures', 'proposals');
 const fixtures = fs.readdirSync(dir).filter((f) => f.endsWith('.txt')).sort().slice(0, count)
   .map((f) => fs.readFileSync(path.join(dir, f), 'utf8').trim());
@@ -70,7 +74,7 @@ async function one(text, i) {
   const summary = { task, variant, n: rows.length, failures: bad.length, byFinish: {}, failMs: bad.map((r) => r.ms), failTokens: bad.map((r) => r.completionTokens) };
   for (const r of rows) { const k = `${r.finishReason}/${r.valid ? 'ok' : 'bad'}`; summary.byFinish[k] = (summary.byFinish[k] || 0) + 1; }
   console.log(JSON.stringify({ summary }));
-  fs.mkdirSync('C:\\LocalLLM\\bench', { recursive: true });
-  const ts = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '').replace('T', '-');
-  fs.writeFileSync(`C:\\LocalLLM\\bench\\diagnose-${task}-${variant}-${ts}.json`, JSON.stringify({ summary, rows }, null, 2));
-})();
+  const file = typeof flags.out === 'string' ? path.resolve(flags.out) : path.join(C.benchDir, `diagnose-${task}-${variant}-${tsStamp()}.json`);
+  writeJsonAtomic(file, { ...C.meta, summary, rows });
+  console.log(`saved ${file}`);
+})().catch((e) => { console.error(e.message); process.exit(1); });

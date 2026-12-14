@@ -6,6 +6,7 @@ const { buildLlamaArgs } = require('./lib/llama-args');
 const { decideGpu } = require('./lib/gpu-guard');
 const { sha256File, checkServiceLoras } = require('./lib/lora-policy');
 const { MIN_BUILD, missingFlags, parseBuild, pickCudaAsset } = require('./lib/llama-capabilities');
+const { evaluateLoraGate, recordGate } = require('./lib/lora-gate');
 
 // Command dispatcher: each command is (ctx) => exit code. ctx = { args, flags, configPath, out, err }.
 // Later tasks register more commands here (e.g. llama-args with --override '<json>').
@@ -15,7 +16,8 @@ const COMMANDS = {
     ctx.out(ctx.flags.json ? JSON.stringify(resolved, null, 2) : JSON.stringify(resolved));
     return 0;
   },
-  // llama-args [--json] [--override '<json>']: {exe, args}. Rejects non-allowlisted LoRAs (exit 2).
+  // llama-args [--json] [--override '<json>'] [--no-lora]: {exe, args}. Rejects non-allowlisted LoRAs (exit 2).
+  // --no-lora launches without the configured serviceLoras (LoRA quality gate baseline); config is not modified.
   'llama-args'(ctx) {
     const config = loadLocalConfig(ctx.configPath);
     let extra = {};
@@ -29,7 +31,7 @@ const COMMANDS = {
     }
     const merged = { ...config, overrides: { ...(config.overrides || {}), ...extra } };
     const resolved = resolveConfig(merged);
-    const entries = (config.serviceLoras || []).map((p) => ({ path: p, sha256: sha256File(p) }));
+    const entries = ctx.flags['no-lora'] ? [] : (config.serviceLoras || []).map((p) => ({ path: p, sha256: sha256File(p) }));
     const check = checkServiceLoras(entries, config);
     if (!check.ok) {
       for (const r of check.rejected) ctx.err(`LORA_REJECTED: ${r.path}: ${r.reason}`);
@@ -73,10 +75,45 @@ const COMMANDS = {
     ctx.out(JSON.stringify(r));
     return r.ok ? 0 : 4;
   },
+  // lora-gate --result <test-results.json> (--without <quality.json> | --skipped <reason> | --applied true|false): records `loraGate` in the
+  // results file and prints it. With --without, the "with" side is result.quality.combined. Exit 0 (the verdict is in the JSON).
+  'lora-gate'(ctx) {
+    const fs = require('node:fs');
+    const readJson = (f, what) => {
+      try {
+        return JSON.parse(fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, ''));
+      } catch (e) {
+        throw new ConfigError('USAGE', `${what} unreadable: ${e.message}`);
+      }
+    };
+    if (typeof ctx.flags.result !== 'string') throw new ConfigError('USAGE', 'lora-gate requires --result <file>');
+    let gate;
+    if (typeof ctx.flags.applied === 'string') {
+      // --applied true|false: whether the LoRA was removed from local.json after a keep=false verdict (merged into the recorded gate)
+      const cur = readJson(ctx.flags.result, '--result').loraGate;
+      if (!cur || typeof cur !== 'object') throw new ConfigError('USAGE', 'lora-gate --applied needs an existing loraGate in --result');
+      gate = { ...cur, applied: ctx.flags.applied === 'true' };
+    } else if (typeof ctx.flags.skipped === 'string') {
+      gate = { skipped: ctx.flags.skipped };
+    } else {
+      if (typeof ctx.flags.without !== 'string') throw new ConfigError('USAGE', 'lora-gate requires --without <file>, --skipped <reason> or --applied <true|false>');
+      const withLora = ((readJson(ctx.flags.result, '--result').quality || {}).combined) || null;
+      const without = (readJson(ctx.flags.without, '--without').quality || {}).combined || null;
+      try {
+        const r = evaluateLoraGate(withLora, without);
+        gate = { ...r, withLora, without };
+      } catch (e) {
+        gate = { inconclusive: e.message, withLora, without };
+      }
+    }
+    recordGate(ctx.flags.result, gate);
+    ctx.out(JSON.stringify(gate));
+    return 0;
+  },
 };
 
 // Flags taking a value; everything else starting with -- is boolean.
-const VALUE_FLAGS = new Set(['config', 'override']);
+const VALUE_FLAGS = new Set(['config', 'override', 'result', 'without', 'skipped', 'applied']);
 
 function parseArgs(argv) {
   const args = [];

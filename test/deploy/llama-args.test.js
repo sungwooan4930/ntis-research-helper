@@ -136,3 +136,41 @@ test('llama-args: extraArgs allowlist', () => {
   assert.ok(build(['--batch-size=512', '--no-kv-offload']).includes('--batch-size=512'));
   assert.ok(build(['--no-kv-offload']).includes('--no-kv-offload'));
 });
+
+test('cli llama-args: --no-lora omits --lora even when serviceLoras is set (config unchanged)', () => {
+  const { dir } = cfg();
+  const lora = path.join(dir, 'x.gguf');
+  fs.writeFileSync(lora, 'not-allowlisted');
+  const c = cfg({ serviceLoras: [lora] }).p;
+  assert.strictEqual(run(['llama-args', '--json', '--config', c]).code, 2); // listed but not allowlisted
+  const r = run(['llama-args', '--json', '--config', c, '--no-lora']);
+  assert.strictEqual(r.code, 0);
+  assert.ok(!JSON.parse(r.out).args.includes('--lora'));
+  assert.ok(JSON.parse(fs.readFileSync(c, 'utf8')).serviceLoras.length === 1);
+});
+
+test('cli lora-gate: records verdict / skipped in the results file', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ntis-lg-'));
+  const res = path.join(dir, 'test-results.json');
+  const wo = path.join(dir, 'q.json');
+  fs.writeFileSync(res, JSON.stringify({ passed: true, quality: { combined: { schemaOk: 60, total: 60, hanzi: 0 } } }));
+  fs.writeFileSync(wo, JSON.stringify({ quality: { combined: { schemaOk: 59, total: 60, hanzi: 2 } } }));
+  const r = run(['lora-gate', '--result', res, '--without', wo]);
+  assert.strictEqual(r.code, 0);
+  assert.strictEqual(JSON.parse(fs.readFileSync(res, 'utf8')).loraGate.keep, true);
+  fs.writeFileSync(wo, JSON.stringify({ quality: { combined: { schemaOk: 1, total: 6, hanzi: 0 } } }));
+  assert.ok(JSON.parse(run(['lora-gate', '--result', res, '--without', wo]).out).inconclusive);
+  assert.strictEqual(run(['lora-gate', '--result', res, '--skipped', 'no service LoRA']).code, 0);
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(res, 'utf8')).loraGate, { skipped: 'no service LoRA' });
+  assert.strictEqual(run(['lora-gate']).code, 2);
+});
+
+test('cli lora-gate: --applied merges into the recorded gate', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ntis-lg2-'));
+  const res = path.join(dir, 'r.json');
+  fs.writeFileSync(res, JSON.stringify({ loraGate: { keep: false, reasons: ['x'] } }));
+  assert.strictEqual(run(['lora-gate', '--result', res, '--applied', 'true']).code, 0);
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(res, 'utf8')).loraGate, { keep: false, reasons: ['x'], applied: true });
+  fs.writeFileSync(res, JSON.stringify({}));
+  assert.strictEqual(run(['lora-gate', '--result', res, '--applied', 'true']).code, 2);
+});

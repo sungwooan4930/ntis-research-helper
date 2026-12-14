@@ -57,9 +57,10 @@ function Get-NtisConfig {
 
 # {exe, args} (llama-args --json). 실패 시 예외.
 function Get-LlamaLaunch {
-  param([Parameter(Mandatory)]$Config, [string]$OverrideJson)
+  param([Parameter(Mandatory)]$Config, [string]$OverrideJson, [switch]$NoLora)
   $cliArgs = @('llama-args', '--json', '--config', $Config.ConfigPath)
   if ($OverrideJson) { $cliArgs += @('--override', $OverrideJson) }
+  if ($NoLora) { $cliArgs += '--no-lora' }   # LoRA quality gate baseline: launch without serviceLoras (config unchanged)
   $r = Invoke-NtisCli -CliArgs $cliArgs
   if ($r.Code -ne 0) { throw "llama-args 실패 (exit $($r.Code)): $($r.Err)" }
   return ($r.Out | ConvertFrom-Json)
@@ -486,4 +487,88 @@ function Install-ZipSet {
     if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
   }
   return $true
+}
+
+# ---- test / benchmark stack lifecycle (04-benchmark, 07-test) ----
+
+# llama.cpp build number from `llama-server --version` ("... (build 13171, commit ...)"); $null if unknown.
+function Get-LlamaBuildNumber {
+  param([Parameter(Mandatory)]$Config)
+  if (-not (Test-Path -LiteralPath $Config.llamaServerPath)) { return $null }
+  $vr = Invoke-ExeCapture -File $Config.llamaServerPath -ArgString '--version' -TimeoutSec 60
+  if ($vr.ok -and $vr.text -match '\(build\s+(\d+)') { return [int]$Matches[1] }
+  return $null
+}
+
+# True when the service llama-server and Gateway (PID file + CommandLine verified) both answer /health.
+function Test-NtisStackRunning {
+  param([Parameter(Mandatory)]$Config)
+  $l = Get-ServiceProcess -Role llama -Config $Config
+  $g = Get-ServiceProcess -Role gateway -Config $Config
+  if (-not $l -or -not $g) { return $false }
+  return ((Test-Url ('http://127.0.0.1:{0}/health' -f [int]$Config.servicePorts.llama)) -and (Test-Url ('http://127.0.0.1:{0}/health' -f [int]$Config.servicePorts.gateway)))
+}
+
+# Run a PowerShell script in a child process, output to temp files, with a timeout. The child's long-lived grandchildren
+# (llama-server, Gateway) can inherit pipe handles, so a "| Out-Host" pipe or -Wait would block until THEY exit: never wait on a pipe.
+# Returns the exit code (-1 on timeout; the child is killed, its own PID only).
+function Invoke-NtisChildScript {
+  param([Parameter(Mandatory)][string]$Script, [string[]]$ScriptArgs, [int]$TimeoutSec = 600)
+  $tmp = Join-Path ([IO.Path]::GetTempPath()) ('ntis-child-' + [Guid]::NewGuid().ToString('N'))
+  $outF = "$tmp.out"; $errF = "$tmp.err"
+  try {
+    $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $Script + '"')) + @($ScriptArgs | ForEach-Object { if ($_ -match '[\s"]') { '"' + $_ + '"' } else { $_ } })
+    $p = Start-Process -FilePath 'powershell.exe' -ArgumentList $a -WindowStyle Hidden -PassThru -RedirectStandardOutput $outF -RedirectStandardError $errF
+    $null = $p.Handle   # PS 5.1: without touching Handle, ExitCode of a -PassThru process can come back empty
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    while (-not $p.HasExited -and $sw.Elapsed.TotalSeconds -lt $TimeoutSec) { Start-Sleep -Milliseconds 500 }
+    $code = -1
+    if ($p.HasExited) { $p.WaitForExit(); $code = $p.ExitCode; if ($null -eq $code -or "$code" -eq '') { $code = -2 } } else { try { $p.Kill() } catch { }; Write-Host "[FAIL] $(Split-Path -Leaf $Script) timed out after ${TimeoutSec}s" }
+    foreach ($f in $outF, $errF) { if (Test-Path -LiteralPath $f) { Get-Content -LiteralPath $f | ForEach-Object { Write-Host $_ } } }
+    return $code
+  } finally { Remove-Item -LiteralPath $outF, $errF -Force -ErrorAction SilentlyContinue }
+}
+
+# Run 05-start.ps1 -NoWatchdog (optionally -NoLora). Returns its exit code (0 ok, 3 GPU yield / optimize running, 1 failure, -1 timeout).
+function Invoke-NtisStart {
+  param([Parameter(Mandatory)]$Config, [switch]$NoLora)
+  $a = @('-ConfigPath', $Config.ConfigPath, '-NoWatchdog')
+  if ($NoLora) { $a += '-NoLora' }
+  return (Invoke-NtisChildScript -Script (Join-Path $PSScriptRoot '..\05-start.ps1') -ScriptArgs $a -TimeoutSec 600)
+}
+
+# Run 06-stop.ps1 (stops watchdog, Gateway, llama by PID + CommandLine verification). 06-stop leaves maintenance.flag behind;
+# a stack that a test started itself must not leave the machine in maintenance mode, so the flag is removed again unless
+# it already existed before this run ($FlagExisted).
+function Invoke-NtisStop {
+  param([Parameter(Mandatory)]$Config, [bool]$FlagExisted = $false)
+  $code = Invoke-NtisChildScript -Script (Join-Path $PSScriptRoot '..\06-stop.ps1') -ScriptArgs @('-ConfigPath', $Config.ConfigPath) -TimeoutSec 120
+  if (-not $FlagExisted) { Remove-Item -LiteralPath (Get-MaintenanceFlag $Config) -Force -ErrorAction SilentlyContinue }
+  return $code
+}
+
+# A failed run must still leave evidence: write a results JSON with passed=false and the reason (only if the file is not there yet).
+# Identification fields only (no prompt text, responses or keys). $Extra = additional ordered keys (e.g. checks).
+function Write-NtisFailureResult {
+  param([Parameter(Mandatory)]$Config, [string]$ReportDir, [Parameter(Mandatory)][string]$FileName, [Parameter(Mandatory)][datetime]$StartedAt, [Parameter(Mandatory)][string]$Reason, [hashtable]$Extra = @{})
+  try {
+    if (-not $ReportDir) { $ReportDir = Join-Path (Join-Path $Config.dataDir 'reports') (Get-Date -Format 'yyyyMMdd-HHmmss') }
+    New-Item -ItemType Directory -Force -Path $ReportDir | Out-Null
+    $f = Join-Path $ReportDir $FileName
+    if (Test-Path -LiteralPath $f) { return $f }
+    $o = [ordered]@{
+      schemaVersion = 1
+      startedAt     = $StartedAt.ToUniversalTime().ToString('o')
+      finishedAt    = (Get-Date).ToUniversalTime().ToString('o')
+      configProfile = [string]$Config.profile
+      llamaBuild    = (Get-LlamaBuildNumber -Config $Config)
+      modelFile     = [IO.Path]::GetFileName([string]$Config.modelPath)
+      passed        = $false
+      error         = $Reason
+    }
+    foreach ($k in $Extra.Keys) { $o[$k] = $Extra[$k] }
+    Write-Utf8NoBom $f ($o | ConvertTo-Json -Depth 6)
+    Write-Host "[FAIL] wrote failure evidence: $f"
+    return $f
+  } catch { Write-Host "[WARN] could not write failure evidence: $($_.Exception.Message)" -ForegroundColor Yellow }
 }

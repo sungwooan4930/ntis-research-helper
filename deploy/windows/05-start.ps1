@@ -3,6 +3,7 @@
 param(
   [string]$ConfigPath,
   [switch]$NoWatchdog,
+  [switch]$NoLora,   # launch llama-server without the configured serviceLoras (07-test -WithLoraGate baseline). Config is not modified.
   [int]$LlamaWaitSec = 180,
   [int]$MutexWaitSec = 60
 )
@@ -68,7 +69,7 @@ try {
       Write-GpuYieldMessage -Gpu $gpu -Config $cfg
       exit 3
     }
-    $launch = Get-LlamaLaunch -Config $cfg
+    $launch = Get-LlamaLaunch -Config $cfg -NoLora:$NoLora
     Write-Host '[..] llama-server 시작 / starting'
     $p = Start-Process -FilePath $launch.exe -ArgumentList (ConvertTo-ArgString $launch.args) -WindowStyle Hidden -PassThru `
       -RedirectStandardOutput (Join-Path $LogDir 'llama-server.out.log') `
