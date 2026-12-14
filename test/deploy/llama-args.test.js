@@ -4,7 +4,6 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const crypto = require('node:crypto');
 const { buildLlamaArgs } = require('../../deploy/lib/llama-args');
 const { loadProfile, mergeProfile } = require('../../deploy/lib/config');
 const { main } = require('../../deploy/cli');
@@ -44,8 +43,8 @@ test('llama-args: parallel integer emits -np', () => {
 
 test('llama-args: never 0.0.0.0 even if override tries', () => {
   const p = mergeProfile(base, loadProfile('lab-rtx3060-12g'));
-  assert.throws(() => buildLlamaArgs(base, { ...p, extraArgs: ['--host', '0.0.0.0'] }, { apiKeyFile: KEY }), /extraArgs/);
-  assert.throws(() => buildLlamaArgs(base, { ...p, extraArgs: ['--host=0.0.0.0'] }, { apiKeyFile: KEY }), /extraArgs/);
+  assert.throws(() => buildLlamaArgs(base, { ...p, extraArgs: ['--host', '0.0.0.0'] }, { apiKeyFile: KEY }), /--host/);
+  assert.throws(() => buildLlamaArgs(base, { ...p, extraArgs: ['--host=0.0.0.0'] }, { apiKeyFile: KEY }), /--host/);
   const a = buildLlamaArgs({ ...base, host: '0.0.0.0' }, { ...p, host: '0.0.0.0' }, { apiKeyFile: KEY });
   assert.ok(!a.includes('0.0.0.0'));
   assert.strictEqual(pairs(a, '--host'), '127.0.0.1');
@@ -115,10 +114,25 @@ test('cli llama-args: unlisted-hash LoRA exits 2 naming file only; missing file 
   assert.ok(!r.err.includes('SECRET-CONTENT'));
   const c3 = cfg({ serviceLoras: [path.join(dir, 'gone.gguf')] }).p;
   assert.strictEqual(run(['llama-args', '--config', c3]).code, 2);
-  assert.ok(p);
+  assert.ok(fs.existsSync(p));
 });
 
 test('korean sha constant is 64 hex', () => {
   assert.match(KOREAN_LORA_SHA256, /^[0-9a-f]{64}$/);
-  assert.ok(crypto);
+});
+
+test('llama-args: extraArgs allowlist', () => {
+  const p = mergeProfile(base, loadProfile('lab-rtx3060-12g'));
+  const build = (extraArgs) => buildLlamaArgs(base, { ...p, extraArgs }, { apiKeyFile: KEY });
+  assert.throws(() => build(['--lora-scaled', 'x', '1.0']), /--lora-scaled/);
+  assert.throws(() => build(['--lora-init-without-apply']), /--lora-init/);
+  assert.throws(() => build(['-m', 'other.gguf']), /-m/);
+  assert.throws(() => build(['--hf-repo', 'a/b']), /--hf-repo/);
+  assert.throws(() => build(['--foo']), /--foo/);
+  assert.throws(() => build(['--threads']), /requires a value/);
+  assert.throws(() => build(['--threads', '--host']), /invalid value/);
+  assert.throws(() => build(['--no-kv-offload=1']), /no value/);
+  assert.deepStrictEqual(build(['--threads', '6']).slice(-4, -2), ['--threads', '6']);
+  assert.ok(build(['--batch-size=512', '--no-kv-offload']).includes('--batch-size=512'));
+  assert.ok(build(['--no-kv-offload']).includes('--no-kv-offload'));
 });
