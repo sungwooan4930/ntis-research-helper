@@ -8,11 +8,55 @@ services:
     envVars:
       - key: NTIS_API_KEY
         sync: false
-      - key: LLM_PROVIDERS
-        value: groq,openrouter
-      - key: GROQ_API_KEY
+      - key: LOCAL_API_KEY
         sync: false
-      - key: GEMINI_API_KEY
+      - key: CF_ACCESS_CLIENT_ID
+        sync: false
+      - key: CF_ACCESS_CLIENT_SECRET
+        sync: false
+      - key: GROQ_API_KEY
         sync: false
       - key: OPENROUTER_API_KEY
         sync: false
+      - key: ADMIN_TOKEN
+        sync: false
+      - key: NODE_ENV
+        value: production
+      - key: AI_ENABLED
+        value: true
+      - key: AI_FREE_ONLY
+        value: true
+      - key: AI_DEFAULT_PRIVACY_MODE
+        value: local_only
+      - key: LOCAL_ENABLED
+        value: false
+      - key: LOCAL_API_URL
+        value: https://ai-api.example.com
+      - key: GROQ_ENABLED
+        value: false
+      - key: GROQ_MODEL
+        value: qwen/qwen3.8-27b
+      - key: GROQ_PRIVACY_VERIFIED
+        value: false
+      - key: OPENROUTER_ENABLED
+        value: false
+      - key: OPENROUTER_MODEL
+        value: nvidia/nemotron-3.5-super-vl:free
+      - key: OPENROUTER_PRIVACY_VERIFIED
+        value: false
+      - key: AI_PROVIDER_ORDER
+        value: local,groq,openrouter
+      - key: AI_GLOBAL_CONCURRENCY
+        value: 8
+      - key: AI_TOTAL_TIMEOUT_MS
+        value: 65000
+      - key: GEMINI_ENABLED
+        value: false
+      - key: LOG_REQUEST_BODY
+        value: false
+      - key: LOG_RESPONSE_BODY
+        value: false
+      - key: RATE_LIMIT_AI_HEAVY
+        value: 3
+      - key: RATE_LIMIT_KEYWORDS
+        value: 10

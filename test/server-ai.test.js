@@ -1,0 +1,223 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert');
+const { createApp } = require('../server');
+const { createOrchestrator } = require('../lib/ai/orchestrator');
+const { CircuitBreaker } = require('../lib/ai/circuit-breaker');
+const { Limiter } = require('../lib/ai/concurrency');
+const { AIError } = require('../lib/ai/errors');
+
+const OK_EVAL = { clarity: { score: 7, comment: 'c' }, summary: 's' };
+
+function fakeOrchestrator(impl) {
+  const calls = [];
+  return {
+    calls,
+    async run(args) {
+      calls.push(args);
+      return impl(args);
+    },
+    status() { return { providers: {}, limiter: { active: 0, queued: 0 } }; },
+  };
+}
+
+async function start(opts) {
+  const app = createApp(opts);
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  return { base, close: () => new Promise((r) => { server.closeAllConnections?.(); server.close(r); }) };
+}
+
+async function withServer(opts, fn) {
+  const s = await start(opts);
+  try { await fn(s.base); } finally { await s.close(); }
+}
+
+const post = (base, path, body) => fetch(base + path, {
+  method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+});
+
+const okOrch = () => fakeOrchestrator(async () => ({ result: OK_EVAL, meta: { provider: 'local', model: 'm' } }));
+
+test('ai route: success keeps old JSON shape + X-AI-Provider', async () => {
+  const orch = okOrch();
+  await withServer({ orchestrator: orch }, async (base) => {
+    const res = await post(base, '/api/evaluate', { content: '연구 내용' });
+    assert.strictEqual(res.status, 200);
+    assert.deepStrictEqual(await res.json(), OK_EVAL);
+    assert.strictEqual(res.headers.get('x-ai-provider'), 'local');
+    assert.match(res.headers.get('x-request-id'), /^[0-9a-f-]{36}$/);
+    assert.strictEqual(orch.calls[0].task, 'evaluation');
+    assert.strictEqual(orch.calls[0].text, '연구 내용');
+    assert.strictEqual(orch.calls[0].allowCloud, false);
+  });
+});
+
+test('ai route: client X-Request-Id is ignored', async () => {
+  const orch = okOrch();
+  await withServer({ orchestrator: orch }, async (base) => {
+    const res = await fetch(base + '/api/review', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-request-id': 'evil' },
+      body: JSON.stringify({ content: 'x' }),
+    });
+    assert.notStrictEqual(res.headers.get('x-request-id'), 'evil');
+    assert.strictEqual(orch.calls[0].task, 'review');
+    assert.strictEqual(orch.calls[0].requestId, res.headers.get('x-request-id'));
+  });
+});
+
+test('ai route: search-assist returns { keywords } with keywords task', async () => {
+  const orch = fakeOrchestrator(async () => ({ result: { keywords: ['a', 'b'], extra: 1 }, meta: { provider: 'heuristic' } }));
+  await withServer({ orchestrator: orch }, async (base) => {
+    const res = await post(base, '/api/search-assist', { description: '설명' });
+    assert.deepStrictEqual(await res.json(), { keywords: ['a', 'b'] });
+    assert.strictEqual(orch.calls[0].task, 'keywords');
+    assert.strictEqual(orch.calls[0].text, '설명');
+  });
+});
+
+test('ai route: missing field → route-specific 400 without orchestrator call', async () => {
+  const orch = okOrch();
+  await withServer({ orchestrator: orch }, async (base) => {
+    let r = await post(base, '/api/evaluate', {});
+    assert.strictEqual(r.status, 400);
+    assert.strictEqual((await r.json()).error, '평가할 연구과제 내용을 입력해주세요.');
+    r = await post(base, '/api/review', {});
+    assert.strictEqual((await r.json()).error, '신청서 내용을 입력해주세요.');
+    r = await post(base, '/api/search-assist', {});
+    assert.strictEqual((await r.json()).error, '연구 설명을 입력해주세요.');
+    assert.strictEqual(orch.calls.length, 0);
+  });
+});
+
+test('ai route: INPUT_INVALID from orchestrator maps to route 400 message', async () => {
+  const orch = fakeOrchestrator(async () => { throw new AIError('INPUT_INVALID', 'x'); });
+  await withServer({ orchestrator: orch }, async (base) => {
+    const r = await post(base, '/api/evaluate', { content: '   ' });
+    assert.strictEqual(r.status, 400);
+    assert.strictEqual((await r.json()).error, '평가할 연구과제 내용을 입력해주세요.');
+  });
+});
+
+test('ai route: no eligible provider → 503 with search notice', async () => {
+  const orch = fakeOrchestrator(async () => { throw new AIError('ALL_FAILED', 'none'); });
+  await withServer({ orchestrator: orch }, async (base) => {
+    const r = await post(base, '/api/evaluate', { content: 'x' });
+    assert.strictEqual(r.status, 503);
+    assert.strictEqual((await r.json()).error, '현재 AI 분석 서버를 이용할 수 없습니다. NTIS 유사과제 검색은 계속 이용할 수 있습니다.');
+  });
+});
+
+test('ai route: error code → status mapping', async () => {
+  const table = [
+    ['UNAVAILABLE', 503], ['AI_DISABLED', 503], ['OVERLOADED', 429], ['TIMEOUT', 504], ['INVALID_OUTPUT', 502],
+  ];
+  for (const [code, status] of table) {
+    const orch = fakeOrchestrator(async () => { throw new AIError(code, 'm'); });
+    await withServer({ orchestrator: orch }, async (base) => {
+      const r = await post(base, '/api/review', { content: 'x' });
+      assert.strictEqual(r.status, status, code);
+    });
+  }
+});
+
+test('ai route: over-limit input → 413 before any provider call', async () => {
+  let generateCalls = 0;
+  const descriptors = [{
+    id: 'local', enabled: true, disabledReason: null, privacyVerified: true, cost: 'free',
+    capabilities: { evaluation: true, review: true, keywords: true },
+    provider: { async generate() { generateCalls++; return { output: {}, model: 'm' }; } },
+  }];
+  const orchestrator = createOrchestrator({
+    descriptors, breaker: new CircuitBreaker(), limiter: new Limiter({ maxConcurrent: 2, maxQueue: 2, maxWaitMs: 1000 }),
+    config: { aiEnabled: true, totalTimeoutMs: 65000 },
+  });
+  await withServer({ orchestrator }, async (base) => {
+    const r = await post(base, '/api/evaluate', { content: 'a'.repeat(15001) });
+    assert.strictEqual(r.status, 413);
+    assert.strictEqual((await r.json()).error, '입력은 최대 15,000자까지 분석할 수 있습니다. (현재 15,001자)');
+    assert.strictEqual(generateCalls, 0);
+  });
+});
+
+test('ai route: allowCloud string "true" is not consent', async () => {
+  const orch = okOrch();
+  await withServer({ orchestrator: orch }, async (base) => {
+    await post(base, '/api/evaluate', { content: 'x', allowCloud: 'true' });
+    await post(base, '/api/evaluate', { content: 'x', allowCloud: 1 });
+    await post(base, '/api/evaluate', { content: 'x', allowCloud: true });
+    assert.deepStrictEqual(orch.calls.map((c) => c.allowCloud), [false, false, true]);
+  });
+});
+
+test('ai route: 4th heavy request within a minute → 429 (evaluate 2 + review 2)', async () => {
+  const orch = okOrch();
+  await withServer({ orchestrator: orch }, async (base) => {
+    const statuses = [];
+    for (const p of ['/api/evaluate', '/api/evaluate', '/api/review', '/api/review']) {
+      statuses.push((await post(base, p, { content: 'x' })).status);
+    }
+    assert.deepStrictEqual(statuses, [200, 200, 200, 429]);
+  });
+});
+
+test('admin status: 404 without ADMIN_TOKEN, 401 wrong token, 200 right token', async () => {
+  const orch = okOrch();
+  await withServer({ orchestrator: orch, adminToken: '' }, async (base) => {
+    assert.strictEqual((await fetch(base + '/api/admin/ai-status')).status, 404);
+  });
+  await withServer({ orchestrator: orch, adminToken: 'secret-token' }, async (base) => {
+    assert.strictEqual((await fetch(base + '/api/admin/ai-status')).status, 401);
+    let r = await fetch(base + '/api/admin/ai-status', { headers: { authorization: 'Bearer nope' } });
+    assert.strictEqual(r.status, 401);
+    r = await fetch(base + '/api/admin/ai-status', { headers: { authorization: 'Bearer secret-token' } });
+    assert.strictEqual(r.status, 200);
+    assert.deepStrictEqual(await r.json(), orch.status());
+  });
+});
+
+test('500 body never contains internal message', async () => {
+  const orch = fakeOrchestrator(async () => { throw new Error('secret internal detail sk-123'); });
+  await withServer({ orchestrator: orch }, async (base) => {
+    const r = await post(base, '/api/evaluate', { content: 'x' });
+    assert.strictEqual(r.status, 500);
+    const text = await r.text();
+    assert.ok(!text.includes('secret'));
+    assert.strictEqual(JSON.parse(text).error, 'AI 처리 중 오류가 발생했습니다.');
+  });
+});
+
+test('client disconnect aborts orchestrator signal', async () => {
+  let signal;
+  let started;
+  const startedP = new Promise((r) => { started = r; });
+  const orch = fakeOrchestrator(({ signal: s }) => new Promise((_, reject) => {
+    signal = s;
+    started();
+    s.addEventListener('abort', () => reject(new AIError('CANCELLED', 'c')));
+  }));
+  await withServer({ orchestrator: orch }, async (base) => {
+    const ac = new AbortController();
+    const req = fetch(base + '/api/review', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ content: 'x' }), signal: ac.signal,
+    }).catch(() => {});
+    await startedP;
+    ac.abort();
+    await req;
+    await new Promise((r) => setTimeout(r, 100));
+    assert.strictEqual(signal.aborted, true);
+  });
+});
+
+test('request that completes normally does not abort its signal', async () => {
+  const orch = okOrch();
+  await withServer({ orchestrator: orch }, async (base) => {
+    await post(base, '/api/evaluate', { content: 'x' });
+    await new Promise((r) => setTimeout(r, 50));
+    assert.strictEqual(orch.calls[0].signal.aborted, false);
+  });
+});

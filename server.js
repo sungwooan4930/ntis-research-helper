@@ -1,11 +1,11 @@
-// server.js - NTIS 연구과제 도우미 백엔드 서버 (LLM 다중 제공자: lib/llm)
-require('dotenv').config();
+// server.js - NTIS 연구과제 도우미 백엔드 서버 (AI Orchestrator: lib/ai)
+if (require.main === module) require('dotenv').config(); // 직접 실행할 때만 .env 로드 (테스트 import 시 제외)
+const crypto = require('node:crypto');
 const express = require('express');
 const multer = require('multer');
 const { PDFParse } = require('pdf-parse');
 const mammoth = require('mammoth');
 const path = require('path');
-const llm = require('./lib/llm');
 const ntis = require('./lib/ntis');
 const rateLimit = require('./lib/ratelimit');
 
@@ -21,70 +21,8 @@ const upload = multer({
   },
 });
 
-const app = express();
-app.set('trust proxy', 1); // Render 등 프록시 뒤에서 실제 클라이언트 IP 인식
-
-const llmLimiter = rateLimit({ windowMs: 60000, max: Number(process.env.RATE_LIMIT_LLM) || 10, message: '요청이 많습니다. 잠시 후 다시 시도해주세요.' });
-const searchLimiter = rateLimit({ windowMs: 60000, max: Number(process.env.RATE_LIMIT_SEARCH) || 30, message: '검색 요청이 많습니다. 잠시 후 다시 시도해주세요.' });
-
-const PORT = process.env.PORT || 3000;
-
 // 데모 모드: NTIS API 키가 없을 때만 더미 데이터
 const NTIS_DEMO = !process.env.NTIS_API_KEY || process.env.NTIS_API_KEY === '여기에_NTIS_인증키';
-
-const ACTIVE_LLM = llm.activeProviders().map((p) => p.name);
-console.log(`NTIS: ${NTIS_DEMO ? '데모모드' : '실제API'} | LLM: ${ACTIVE_LLM.length ? ACTIVE_LLM.join(',') + ` (${ACTIVE_LLM.length} active)` : '없음(키 미설정)'}`);
-
-
-// 미들웨어 설정
-app.use(express.json({ limit: '10mb' }));
-app.use(express.static('public'));
-
-// ─────────────────────────────────────────────
-// LLM 공통: 스키마 / 에러 매핑 / 헬스체크
-// ─────────────────────────────────────────────
-const EVALUATE_SCHEMA = {
-  type: 'object',
-  properties: {
-    clarity: { type: 'object', properties: { score: { type: 'integer', minimum: 1, maximum: 10 }, comment: { type: 'string' } }, required: ['score', 'comment'] },
-    originality: { type: 'object', properties: { score: { type: 'integer', minimum: 1, maximum: 10 }, comment: { type: 'string' } }, required: ['score', 'comment'] },
-    feasibility: { type: 'object', properties: { score: { type: 'integer', minimum: 1, maximum: 10 }, comment: { type: 'string' } }, required: ['score', 'comment'] },
-    impact: { type: 'object', properties: { score: { type: 'integer', minimum: 1, maximum: 10 }, comment: { type: 'string' } }, required: ['score', 'comment'] },
-    totalScore: { type: 'integer', minimum: 1, maximum: 10 },
-    summary: { type: 'string' },
-    suggestions: { type: 'array', items: { type: 'string' } },
-  },
-  required: ['clarity', 'originality', 'feasibility', 'impact', 'totalScore', 'summary', 'suggestions'],
-};
-
-const REVIEW_SCHEMA = {
-  type: 'object',
-  properties: {
-    strengths: { type: 'array', items: { type: 'string' } },
-    weaknesses: { type: 'array', items: { type: 'string' } },
-    overallComment: { type: 'string' },
-    revisedContent: { type: 'string' },
-  },
-  required: ['strengths', 'weaknesses', 'overallComment', 'revisedContent'],
-};
-
-const KEYWORDS_SCHEMA = {
-  type: 'object',
-  properties: { keywords: { type: 'array', items: { type: 'string' } } },
-  required: ['keywords'],
-};
-
-// LLM 예외를 적절한 HTTP 응답으로 매핑
-function sendLlmError(res, err, context) {
-  console.error(`[${context}]`, err.message);
-  if (err instanceof llm.LlmUnavailableError)
-    return res.status(503).json({ error: 'AI 제공자에 연결할 수 없습니다. 잠시 후 다시 시도해주세요.' });
-  if (err instanceof llm.LlmTimeoutError)
-    return res.status(504).json({ error: '모델 응답이 지연되어 시간 초과되었습니다. 입력을 줄이거나 다시 시도하세요.' });
-  if (err instanceof llm.LlmParseError)
-    return res.status(502).json({ error: '모델이 올바른 형식의 응답을 생성하지 못했습니다.' });
-  return res.status(500).json({ error: `${context} 중 오류가 발생했습니다: ${err.message}` });
-}
 
 // ─────────────────────────────────────────────
 // 더미 데이터
@@ -148,173 +86,206 @@ const DUMMY_PROJECTS = [
 ];
 
 // ─────────────────────────────────────────────
-// 기능 1: NTIS 유사 과제 검색
+// AI 오류 → HTTP 응답 매핑 (내부 메시지는 노출하지 않음, INPUT_TOO_LONG만 안내문 그대로)
 // ─────────────────────────────────────────────
-app.get('/api/search', searchLimiter, async (req, res) => {
-  const { query } = req.query;
-  if (!query) return res.status(400).json({ error: '검색어를 입력해주세요.' });
+const UNAVAILABLE_MSG = '현재 AI 분석 서버를 이용할 수 없습니다. NTIS 유사과제 검색은 계속 이용할 수 있습니다.';
 
-  // 데모 모드: NTIS 키가 없으면 더미 데이터
-  if (NTIS_DEMO) {
-    await new Promise((r) => setTimeout(r, 800));
-    return res.json({ demo: true, total: DUMMY_PROJECTS.length, projects: DUMMY_PROJECTS });
+function sendAIError(res, err, { invalidMessage }) {
+  const code = err && err.code;
+  console.error('[AI 오류]', code || 'INTERNAL');
+  if (res.headersSent) return;
+  switch (code) {
+    case 'CANCELLED': return undefined; // 클라이언트가 떠났으므로 응답하지 않음
+    case 'INPUT_INVALID': return res.status(400).json({ error: invalidMessage });
+    case 'INPUT_TOO_LONG': return res.status(413).json({ error: err.message });
+    case 'OVERLOADED': return res.status(429).json({ error: '현재 요청이 많습니다. 잠시 후 다시 시도해 주세요.' });
+    case 'ALL_FAILED':
+    case 'UNAVAILABLE':
+    case 'AI_DISABLED': return res.status(503).json({ error: UNAVAILABLE_MSG });
+    case 'TIMEOUT': return res.status(504).json({ error: '모델 응답이 지연되어 시간 초과되었습니다. 입력을 줄이거나 다시 시도하세요.' });
+    case 'INVALID_OUTPUT': return res.status(502).json({ error: '모델이 올바른 형식의 응답을 생성하지 못했습니다.' });
+    default: return res.status(500).json({ error: 'AI 처리 중 오류가 발생했습니다.' });
+  }
+}
+
+function safeEqual(a, b) {
+  const ha = crypto.createHash('sha256').update(String(a)).digest();
+  const hb = crypto.createHash('sha256').update(String(b)).digest();
+  return crypto.timingSafeEqual(ha, hb);
+}
+
+function createApp({ orchestrator, adminToken = process.env.ADMIN_TOKEN } = {}) {
+  const app = express();
+  app.set('trust proxy', 1); // Render 등 프록시 뒤에서 실제 클라이언트 IP 인식
+
+  const aiHeavyLimiter = rateLimit({ windowMs: 60000, max: Number(process.env.RATE_LIMIT_AI_HEAVY) || 3, message: '요청이 많습니다. 잠시 후 다시 시도해주세요.' });
+  const keywordLimiter = rateLimit({ windowMs: 60000, max: Number(process.env.RATE_LIMIT_KEYWORDS) || 10, message: '요청이 많습니다. 잠시 후 다시 시도해주세요.' });
+  const searchLimiter = rateLimit({ windowMs: 60000, max: Number(process.env.RATE_LIMIT_SEARCH) || 30, message: '검색 요청이 많습니다. 잠시 후 다시 시도해주세요.' });
+
+  // 미들웨어 설정
+  app.use(express.json({ limit: '10mb' }));
+  app.use(express.static('public'));
+
+  // AI 라우트 공통 처리
+  function aiRoute({ task, field, emptyMessage, shape }) {
+    return async (req, res) => {
+      const text = req.body && req.body[field];
+      if (!text) return res.status(400).json({ error: emptyMessage });
+
+      const requestId = crypto.randomUUID();
+      res.set('X-Request-Id', requestId);
+      const controller = new AbortController();
+      res.on('close', () => { if (!res.writableEnded) controller.abort(); });
+
+      try {
+        const { result, meta } = await orchestrator.run({
+          task, text, allowCloud: req.body.allowCloud === true, signal: controller.signal, requestId,
+        });
+        if (res.destroyed || res.headersSent) return undefined;
+        res.set('X-AI-Provider', meta.provider);
+        return res.json(shape(result));
+      } catch (err) {
+        return sendAIError(res, err, { invalidMessage: emptyMessage });
+      }
+    };
   }
 
-  try {
-    const { field, sort, yearFrom, yearTo, ministry, agency } = req.query;
-    let start = parseInt(req.query.start, 10);
-    if (!Number.isInteger(start) || start < 1) start = 1;
+  app.post('/api/evaluate', aiHeavyLimiter, aiRoute({
+    task: 'evaluation', field: 'content', emptyMessage: '평가할 연구과제 내용을 입력해주세요.', shape: (r) => r,
+  }));
+  app.post('/api/review', aiHeavyLimiter, aiRoute({
+    task: 'review', field: 'content', emptyMessage: '신청서 내용을 입력해주세요.', shape: (r) => r,
+  }));
+  app.post('/api/search-assist', keywordLimiter, aiRoute({
+    task: 'keywords', field: 'description', emptyMessage: '연구 설명을 입력해주세요.', shape: (r) => ({ keywords: r.keywords }),
+  }));
 
-    const { total, projects, startPosition, displayCount } = await ntis.searchProjects(query, {
-      startPosition: start,
-      displayCount: 20,
-      field,
-      sort,
-      yearFrom,
-      yearTo,
-      ministry,
-      agency,
-    });
-    res.json({ total, projects, startPosition, displayCount });
-  } catch (err) {
-    console.error('[검색 오류]', err.message);
-    if (err instanceof ntis.NtisUnavailableError)
-      return res.status(503).json({ error: 'NTIS 서버에 연결할 수 없습니다. 잠시 후 다시 시도해주세요.' });
-    if (err instanceof ntis.NtisTimeoutError)
-      return res.status(504).json({ error: 'NTIS 응답이 지연되어 시간 초과되었습니다.' });
-    if (err instanceof ntis.NtisError)
-      return res.status(502).json({ error: 'NTIS 검색 처리 중 오류가 발생했습니다.' });
-    return res.status(500).json({ error: 'NTIS 검색 중 오류가 발생했습니다.' });
-  }
-});
+  // 관리자: AI 상태 (ADMIN_TOKEN 미설정이면 존재하지 않는 것처럼 404)
+  app.get('/api/admin/ai-status', (req, res) => {
+    if (!adminToken) return res.status(404).json({ error: 'Not found' });
+    const m = /^Bearer (.+)$/.exec(req.get('authorization') || '');
+    if (!m || !safeEqual(m[1], adminToken)) return res.status(401).json({ error: '인증이 필요합니다.' });
+    return res.json(orchestrator.status());
+  });
 
-// ─────────────────────────────────────────────
-// 기능 2: 연구과제 평가 (LLM)
-// ─────────────────────────────────────────────
-app.post('/api/evaluate', llmLimiter, async (req, res) => {
-  const { content } = req.body;
-  if (!content) return res.status(400).json({ error: '평가할 연구과제 내용을 입력해주세요.' });
+  // 기능 1: NTIS 유사 과제 검색
+  app.get('/api/search', searchLimiter, async (req, res) => {
+    const { query } = req.query;
+    if (!query) return res.status(400).json({ error: '검색어를 입력해주세요.' });
 
-  try {
-    const prompt = `당신은 국가R&D 과제 평가 전문가입니다.
-아래 연구과제 내용을 항목별로 평가하세요.
+    // 데모 모드: NTIS 키가 없으면 더미 데이터
+    if (NTIS_DEMO) {
+      await new Promise((r) => setTimeout(r, 800));
+      return res.json({ demo: true, total: DUMMY_PROJECTS.length, projects: DUMMY_PROJECTS });
+    }
 
-평가할 연구과제:
-${content}
+    try {
+      const { field, sort, yearFrom, yearTo, ministry, agency } = req.query;
+      let start = parseInt(req.query.start, 10);
+      if (!Number.isInteger(start) || start < 1) start = 1;
 
-각 항목(clarity, originality, feasibility, impact)은 1~10 정수 score와 한국어 comment를 포함하고,
-totalScore(1~10 정수), summary(종합 요약), suggestions(개선 제안 문자열 배열 3개)를 채우세요.`;
-
-    const evaluation = await llm.generateJSON(prompt, EVALUATE_SCHEMA);
-    res.json(evaluation);
-  } catch (err) {
-    sendLlmError(res, err, '과제 평가');
-  }
-});
-
-// ─────────────────────────────────────────────
-// 기능 3: 신청서 평가 및 수정 제안 (LLM)
-// ─────────────────────────────────────────────
-app.post('/api/review', llmLimiter, async (req, res) => {
-  const { content } = req.body;
-  if (!content) return res.status(400).json({ error: '신청서 내용을 입력해주세요.' });
-
-  try {
-    const prompt = `당신은 국가R&D 과제 신청서 작성 전문 컨설턴트입니다.
-아래 신청서를 분석하고 수정 버전을 제안하세요.
-
-신청서 내용:
-${content}
-
-strengths(강점 배열), weaknesses(약점 배열), overallComment(종합 평가),
-revisedContent(수정된 신청서 전문)를 한국어로 채우세요.`;
-
-    const review = await llm.generateJSON(prompt, REVIEW_SCHEMA);
-    res.json(review);
-  } catch (err) {
-    sendLlmError(res, err, '신청서 리뷰');
-  }
-});
-
-// 자연어 → NTIS 검색 키워드 추천 (LLM)
-app.post('/api/search-assist', llmLimiter, async (req, res) => {
-  const { description } = req.body;
-  if (!description) return res.status(400).json({ error: '연구 설명을 입력해주세요.' });
-
-  try {
-    const prompt = `당신은 국가R&D 과제 검색 도우미입니다.
-아래 연구 설명에서 NTIS 과제 검색에 적합한 핵심 키워드 3~5개를 한국어로 추출하세요.
-너무 일반적인 단어는 피하고, 검색에 유용한 기술어·분야어 위주로.
-
-연구 설명:
-${description}
-
-keywords 배열만 채우세요.`;
-    const out = await llm.generateJSON(prompt, KEYWORDS_SCHEMA);
-    const keywords = Array.isArray(out && out.keywords) ? out.keywords.filter((k) => typeof k === 'string' && k.trim()) : [];
-    res.json({ keywords });
-  } catch (err) {
-    sendLlmError(res, err, '키워드 추천');
-  }
-});
-
-// 임시 진단: 이 서버가 외부로 나갈 때 쓰는 outbound IP 확인 (NTIS IP 등록용)
-app.get('/api/whoami', async (req, res) => {
-  try {
-    const r = await fetch('https://api.ipify.org?format=json');
-    const d = await r.json();
-    res.json({ outboundIp: d.ip });
-  } catch (err) {
-    res.status(502).json({ error: err.message });
-  }
-});
-
-// ─────────────────────────────────────────────
-// 파일 업로드 → 텍스트 추출
-// ─────────────────────────────────────────────
-app.post('/api/upload', upload.single('file'), async (req, res) => {
-  if (!req.file) return res.status(400).json({ error: '파일을 선택해주세요.' });
-
-  const ext = path.extname(req.file.originalname).toLowerCase();
-
-  try {
-    let text = '';
-
-    if (ext === '.pdf') {
-      // PDF 파싱 (pdf-parse v2: PDFParse 클래스 API)
-      const parser = new PDFParse({ data: new Uint8Array(req.file.buffer) });
-      const data = await parser.getText();
-      text = data.text;
-    } else if (ext === '.docx' || ext === '.doc') {
-      // Word 파싱
-      const result = await mammoth.extractRawText({ buffer: req.file.buffer });
-      text = result.value;
-    } else if (ext === '.txt') {
-      // 텍스트 파일
-      text = req.file.buffer.toString('utf-8');
-    } else if (ext === '.hwp') {
-      // HWP는 파싱 라이브러리 없이 안내 메시지
-      return res.status(415).json({
-        error: '한컴(HWP) 파일은 직접 지원이 어렵습니다. PDF 또는 DOCX로 변환 후 업로드해주세요.'
+      const { total, projects, startPosition, displayCount } = await ntis.searchProjects(query, {
+        startPosition: start,
+        displayCount: 20,
+        field,
+        sort,
+        yearFrom,
+        yearTo,
+        ministry,
+        agency,
       });
+      res.json({ total, projects, startPosition, displayCount });
+    } catch (err) {
+      console.error('[검색 오류]', err.message);
+      if (err instanceof ntis.NtisUnavailableError)
+        return res.status(503).json({ error: 'NTIS 서버에 연결할 수 없습니다. 잠시 후 다시 시도해주세요.' });
+      if (err instanceof ntis.NtisTimeoutError)
+        return res.status(504).json({ error: 'NTIS 응답이 지연되어 시간 초과되었습니다.' });
+      if (err instanceof ntis.NtisError)
+        return res.status(502).json({ error: 'NTIS 검색 처리 중 오류가 발생했습니다.' });
+      return res.status(500).json({ error: 'NTIS 검색 중 오류가 발생했습니다.' });
     }
+  });
 
-    text = text.trim();
-    if (!text || text.length < 10) {
-      return res.status(400).json({ error: '파일에서 텍스트를 추출할 수 없습니다. 스캔 이미지 PDF는 지원되지 않습니다.' });
+  // 임시 진단: 이 서버가 외부로 나갈 때 쓰는 outbound IP 확인 (NTIS IP 등록용)
+  app.get('/api/whoami', async (req, res) => {
+    try {
+      const r = await fetch('https://api.ipify.org?format=json');
+      const d = await r.json();
+      res.json({ outboundIp: d.ip });
+    } catch (err) {
+      res.status(502).json({ error: err.message });
     }
+  });
 
-    // 너무 긴 경우 앞 8000자만 사용
-    if (text.length > 8000) text = text.substring(0, 8000) + '\n...(이하 생략)';
+  // 파일 업로드 → 텍스트 추출
+  app.post('/api/upload', upload.single('file'), async (req, res) => {
+    if (!req.file) return res.status(400).json({ error: '파일을 선택해주세요.' });
 
-    res.json({ text, fileName: req.file.originalname, length: text.length });
-  } catch (err) {
-    console.error('[파일 파싱 오류]', err.message);
-    res.status(500).json({ error: '파일 파싱 중 오류가 발생했습니다: ' + err.message });
-  }
-});
+    const ext = path.extname(req.file.originalname).toLowerCase();
 
-// 서버 시작
-app.listen(PORT, () => {
-  console.log(`✅ 서버: http://localhost:${PORT}`);
-});
+    try {
+      let text = '';
+
+      if (ext === '.pdf') {
+        // PDF 파싱 (pdf-parse v2: PDFParse 클래스 API)
+        const parser = new PDFParse({ data: new Uint8Array(req.file.buffer) });
+        const data = await parser.getText();
+        text = data.text;
+      } else if (ext === '.docx' || ext === '.doc') {
+        // Word 파싱
+        const result = await mammoth.extractRawText({ buffer: req.file.buffer });
+        text = result.value;
+      } else if (ext === '.txt') {
+        // 텍스트 파일
+        text = req.file.buffer.toString('utf-8');
+      } else if (ext === '.hwp') {
+        // HWP는 파싱 라이브러리 없이 안내 메시지
+        return res.status(415).json({
+          error: '한컴(HWP) 파일은 직접 지원이 어렵습니다. PDF 또는 DOCX로 변환 후 업로드해주세요.'
+        });
+      }
+
+      text = text.trim();
+      if (!text || text.length < 10) {
+        return res.status(400).json({ error: '파일에서 텍스트를 추출할 수 없습니다. 스캔 이미지 PDF는 지원되지 않습니다.' });
+      }
+
+      // 너무 긴 경우 앞 8000자만 사용
+      if (text.length > 8000) text = text.substring(0, 8000) + '\n...(이하 생략)';
+
+      res.json({ text, fileName: req.file.originalname, length: text.length });
+    } catch (err) {
+      console.error('[파일 파싱 오류]', err.message);
+      res.status(500).json({ error: '파일 파싱 중 오류가 발생했습니다: ' + err.message });
+    }
+  });
+
+  return app;
+}
+
+module.exports = { createApp };
+
+if (require.main === module) {
+  const { loadConfig } = require('./lib/ai/config');
+  const { buildRegistry } = require('./lib/ai/registry');
+  const { CircuitBreaker } = require('./lib/ai/circuit-breaker');
+  const { Limiter } = require('./lib/ai/concurrency');
+  const { createOrchestrator } = require('./lib/ai/orchestrator');
+  const { startHealthMonitor } = require('./lib/ai/health');
+
+  const config = loadConfig(process.env);
+  const descriptors = buildRegistry(config);
+  const breaker = new CircuitBreaker();
+  const limiter = new Limiter({ maxConcurrent: config.globalConcurrency, maxQueue: 16, maxWaitMs: 10000 });
+  const orchestrator = createOrchestrator({ descriptors, breaker, limiter, config });
+  startHealthMonitor({ descriptors, breaker, config });
+
+  const PORT = process.env.PORT || 3000;
+  const aiSummary = descriptors.map((d) => `${d.id}=${d.enabled ? 'enabled' : `disabled(${d.disabledReason})`}`).join(', ');
+  console.log(`NTIS: ${NTIS_DEMO ? '데모모드' : '실제API'} | AI: ${config.aiEnabled ? aiSummary : '비활성(AI_ENABLED=false)'}`);
+
+  createApp({ orchestrator }).listen(PORT, () => {
+    console.log(`✅ 서버: http://localhost:${PORT}`);
+  });
+}
