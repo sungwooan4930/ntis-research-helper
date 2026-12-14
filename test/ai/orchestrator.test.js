@@ -396,3 +396,37 @@ test('keywords heuristic: strips particles, drops stopwords, ranks by frequency 
   assert.strictEqual(new Set(many).size, 5);
   assert.ok(!extractKeywordsHeuristic('a'.repeat(21) + ' 센서').includes('a'.repeat(21)));
 });
+
+// I3: 동의 없는 요청이 로컬 실패로 끝났고, 동의하면 쓸 수 있는 검증 클라우드가 있으면 표시(클라우드는 호출하지 않음).
+test('orchestrator: local_only 실패 + 검증 클라우드 enabled → ALL_FAILED.cloudConsentAvailable, 클라우드 미호출', async () => {
+  const local = fakeProvider(fail('UNAVAILABLE'));
+  const groq = fakeProvider(ok(EVAL_OK));
+  const { orch } = setup({ descriptors: [desc('local', local), desc('groq', groq, { privacyVerified: true })] });
+  await assert.rejects(
+    orch.run({ task: 'evaluation', text: TEXT, allowCloud: false }),
+    (e) => e.code === 'ALL_FAILED' && e.cloudConsentAvailable === true,
+  );
+  assert.strictEqual(groq.calls.length, 0);
+});
+
+test('orchestrator: 로컬 비활성(후보 없음) + 검증 클라우드 → cloudConsentAvailable', async () => {
+  const groq = fakeProvider(ok(EVAL_OK));
+  const { orch } = setup({
+    descriptors: [desc('local', null, { enabled: false, disabledReason: 'DISABLED' }), desc('groq', groq, { privacyVerified: true })],
+  });
+  await assert.rejects(orch.run({ task: 'review', text: TEXT }), (e) => e.code === 'ALL_FAILED' && e.cloudConsentAvailable === true);
+  assert.strictEqual(groq.calls.length, 0);
+});
+
+test('orchestrator: 검증 클라우드 없음 또는 이미 동의한 요청 → cloudConsentAvailable 없음', async () => {
+  const unverified = setup({ descriptors: [desc('local', fakeProvider(fail('UNAVAILABLE'))), desc('groq', fakeProvider(ok(EVAL_OK)))] });
+  await assert.rejects(unverified.orch.run({ task: 'evaluation', text: TEXT }), (e) => e.code === 'ALL_FAILED' && e.cloudConsentAvailable === undefined);
+  const disabled = setup({
+    descriptors: [desc('local', fakeProvider(fail('UNAVAILABLE'))), desc('groq', null, { enabled: false, disabledReason: 'DISABLED', privacyVerified: true })],
+  });
+  await assert.rejects(disabled.orch.run({ task: 'evaluation', text: TEXT }), (e) => e.code === 'ALL_FAILED' && e.cloudConsentAvailable === undefined);
+  const consented = setup({
+    descriptors: [desc('local', fakeProvider(fail('UNAVAILABLE'))), desc('groq', fakeProvider(fail('UNAVAILABLE')), { privacyVerified: true })],
+  });
+  await assert.rejects(consented.orch.run({ task: 'evaluation', text: TEXT, allowCloud: true }), (e) => e.code === 'ALL_FAILED' && e.cloudConsentAvailable === undefined);
+});

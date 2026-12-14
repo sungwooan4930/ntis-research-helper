@@ -101,3 +101,31 @@ test('OpenRouter providerBody: cloud_allowed는 zdr', async () => {
     assert.strictEqual(sent.reasoning, undefined); // groq 본문에는 추가 최상위 파라미터 없음
   } finally { global.fetch = orig; }
 });
+
+// C2: 3006c0a(main)는 LLM_PROVIDERS='groq,openrouter'로 제공자를 켰다. 머지 직후 대시보드 변경 전에도 키워드가 동작해야 한다.
+test('LLM_PROVIDERS 호환: *_ENABLED 미설정(undefined/빈 값) + 목록 포함 → enabled', () => {
+  const env = { LLM_PROVIDERS: 'groq,openrouter', GROQ_API_KEY: 'k2', OPENROUTER_API_KEY: 'k3' };
+  const cfg = loadConfig(env);
+  assert.strictEqual(cfg.groq.enabled, true);
+  assert.strictEqual(cfg.openrouter.enabled, true);
+  assert.strictEqual(loadConfig({ ...env, GROQ_ENABLED: '' }).groq.enabled, true);
+  assert.strictEqual(loadConfig({ LLM_PROVIDERS: ' Groq , OPENROUTER ' }).groq.enabled, true); // 공백·대소문자 무시
+  assert.strictEqual(loadConfig({ LLM_PROVIDERS: ' Groq , OPENROUTER ' }).openrouter.enabled, true);
+  assert.strictEqual(loadConfig({ LLM_PROVIDERS: 'groq' }).openrouter.enabled, false);
+  assert.strictEqual(loadConfig({ LLM_PROVIDERS: 'ollama,gemini' }).groq.enabled, false);
+  const reg = buildRegistry(cfg);
+  assert.strictEqual(byId(reg, 'groq').enabled, true);
+  assert.strictEqual(byId(reg, 'openrouter').enabled, true);
+  // 개인정보 플래그는 호환 경로로 켜지지 않는다
+  assert.strictEqual(byId(reg, 'groq').privacyVerified, false);
+  assert.strictEqual(byId(reg, 'openrouter').privacyVerified, false);
+  assert.strictEqual(byId(reg, 'local').enabled, false);
+});
+
+test('LLM_PROVIDERS 호환: 명시적 false(또는 true 아닌 값)는 목록보다 우선 → disabled', () => {
+  const env = { LLM_PROVIDERS: 'groq,openrouter', GROQ_API_KEY: 'k2', OPENROUTER_API_KEY: 'k3' };
+  assert.strictEqual(loadConfig({ ...env, GROQ_ENABLED: 'false' }).groq.enabled, false);
+  assert.strictEqual(loadConfig({ ...env, OPENROUTER_ENABLED: 'false' }).openrouter.enabled, false);
+  assert.strictEqual(loadConfig({ ...env, GROQ_ENABLED: 'TRUE' }).groq.enabled, false);
+  assert.strictEqual(byId(buildRegistry(loadConfig({ ...env, GROQ_ENABLED: 'false' })), 'groq').disabledReason, 'DISABLED');
+});

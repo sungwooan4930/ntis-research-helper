@@ -113,3 +113,19 @@ test('실행 중 abort는 한도기가 관여하지 않음(fn 종료 시 슬롯 
   assert.strictEqual((await p).value, 'ok');
   assert.strictEqual(lim.stats().active, 0);
 });
+
+// queueMs 고정: 즉시 시작은 정확히 0, 대기 후 시작은 단조 시계로 측정해 최소 1(0으로 떨어지지 않음).
+test('queueMs: 즉시 시작 0, 대기 후 시작 >= 1', async () => {
+  const lim = new Limiter({ maxConcurrent: 1, maxQueue: 1, maxWaitMs: 1000 });
+  const d1 = deferred();
+  const p1 = lim.run(() => d1.promise);
+  const p2 = lim.run(() => 'b');
+  d1.resolve('a'); // 같은 틱에 풀어도 대기했던 항목은 0이 아니다
+  const r1 = await p1;
+  const r2 = await p2;
+  assert.strictEqual(r1.queueMs, 0);
+  assert.strictEqual(r2.value, 'b');
+  assert.ok(Number.isInteger(r2.queueMs) && r2.queueMs >= 1, `queued queueMs=${r2.queueMs}`);
+  const r3 = await lim.run(() => 'c');
+  assert.strictEqual(r3.queueMs, 0);
+});

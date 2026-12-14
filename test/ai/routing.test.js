@@ -49,3 +49,16 @@ test('disabled 제외, privacyVerified 런타임 변경 즉시 반영', () => {
   reg.find((d) => d.id === 'openrouter').privacyVerified = false;
   assert.deepStrictEqual(ids(selectProviders(reg, { task: 'evaluation', privacyMode: 'cloud_allowed' })), ['local']);
 });
+
+test('LLM_PROVIDERS 호환으로 켜진 클라우드도 개인정보 미검증이면 평가·검토 cloud_allowed에서 제외, 키워드만', () => {
+  const reg = buildRegistry(loadConfig({ LLM_PROVIDERS: 'groq,openrouter', GROQ_API_KEY: 'k2', OPENROUTER_API_KEY: 'k3' }));
+  for (const task of ['evaluation', 'review']) {
+    assert.deepStrictEqual(ids(selectProviders(reg, { task, privacyMode: 'cloud_allowed' })), [], task);
+    assert.deepStrictEqual(ids(selectProviders(reg, { task, privacyMode: 'local_only' })), [], task);
+  }
+  assert.deepStrictEqual(ids(selectProviders(reg, { task: 'keywords', privacyMode: 'public_keywords' })), ['groq', 'openrouter']);
+  // GROQ_PRIVACY_VERIFIED=true를 명시해야만 동의한 평가·검토에 groq가 들어간다
+  const ver = buildRegistry(loadConfig({ LLM_PROVIDERS: 'groq,openrouter', GROQ_API_KEY: 'k2', OPENROUTER_API_KEY: 'k3', GROQ_PRIVACY_VERIFIED: 'true' }));
+  assert.deepStrictEqual(ids(selectProviders(ver, { task: 'evaluation', privacyMode: 'cloud_allowed' })), ['groq']);
+  assert.deepStrictEqual(ids(selectProviders(ver, { task: 'evaluation', privacyMode: 'local_only' })), []);
+});

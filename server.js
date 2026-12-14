@@ -89,6 +89,10 @@ const DUMMY_PROJECTS = [
 // AI 오류 → HTTP 응답 매핑 (내부 메시지는 노출하지 않음, INPUT_TOO_LONG만 안내문 그대로)
 // ─────────────────────────────────────────────
 const UNAVAILABLE_MSG = '현재 AI 분석 서버를 이용할 수 없습니다. NTIS 유사과제 검색은 계속 이용할 수 있습니다.';
+// 화면 체크박스 문구(public/index.html)와 글자 그대로 같아야 한다.
+const CLOUD_CONSENT_LABEL = '운영자 AI 서버가 응답하지 않을 때 외부 무료 AI(Groq 등)로 처리하는 것을 허용합니다.';
+// I3: 로컬(운영자 AI 서버)이 꺼져 있고, 동의하면 처리 가능한 개인정보 검증 외부 무료 AI가 켜져 있을 때.
+const CLOUD_CONSENT_MSG = `현재 운영자 AI 서버가 꺼져 있습니다. 입력란 아래의 '${CLOUD_CONSENT_LABEL}'에 체크하면 외부 무료 AI로 처리됩니다. 체크하지 않으면 NTIS 유사과제 검색만 이용할 수 있습니다.`;
 
 function sendAIError(res, err, { invalidMessage }) {
   const code = err && err.code;
@@ -105,6 +109,8 @@ function sendAIError(res, err, { invalidMessage }) {
       return res.status(413).json({ error: err.message });
     case 'OVERLOADED': return res.status(429).json({ error: '현재 요청이 많습니다. 잠시 후 다시 시도해 주세요.' });
     case 'ALL_FAILED':
+      if (err.cloudConsentAvailable === true) return res.status(503).json({ error: CLOUD_CONSENT_MSG, code: 'LOCAL_OFF_CLOUD_CONSENT' });
+      return res.status(503).json({ error: UNAVAILABLE_MSG });
     case 'UNAVAILABLE':
     case 'AI_DISABLED': return res.status(503).json({ error: UNAVAILABLE_MSG });
     case 'TIMEOUT': return res.status(504).json({ error: '모델 응답이 지연되어 시간 초과되었습니다. 입력을 줄이거나 다시 시도하세요.' });
@@ -269,7 +275,7 @@ function createApp({ orchestrator, adminToken = process.env.ADMIN_TOKEN } = {}) 
   return app;
 }
 
-module.exports = { createApp };
+module.exports = { createApp, CLOUD_CONSENT_LABEL, CLOUD_CONSENT_MSG };
 
 if (require.main === module) {
   const { loadConfig } = require('./lib/ai/config');

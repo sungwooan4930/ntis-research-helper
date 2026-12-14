@@ -111,6 +111,31 @@ test('ai route: no eligible provider → 503 with search notice', async () => {
   });
 });
 
+test('ai route: local off + verified cloud available → distinct 503 quoting the consent checkbox label verbatim', async () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const { CLOUD_CONSENT_LABEL } = require('../server');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+  // 체크박스 두 개(평가·검토) 모두 같은 문구여야 안내가 화면과 일치한다
+  assert.strictEqual(html.split(`> ${CLOUD_CONSENT_LABEL}</label>`).length - 1, 2);
+  const orch = fakeOrchestrator(async () => {
+    const e = new AIError('ALL_FAILED', 'none');
+    e.cloudConsentAvailable = true;
+    throw e;
+  });
+  await withServer({ orchestrator: orch }, async (base) => {
+    for (const route of ['/api/evaluate', '/api/review']) {
+      const r = await post(base, route, { content: 'x' });
+      assert.strictEqual(r.status, 503);
+      const body = await r.json();
+      assert.strictEqual(body.code, 'LOCAL_OFF_CLOUD_CONSENT');
+      assert.ok(body.error.includes('운영자 AI 서버가 꺼져 있습니다'), body.error);
+      assert.ok(body.error.includes(`'${CLOUD_CONSENT_LABEL}'`), body.error);
+      assert.ok(body.error.includes('외부 무료 AI로 처리됩니다'), body.error);
+    }
+  });
+});
+
 test('ai route: error code → status mapping', async () => {
   const table = [
     ['UNAVAILABLE', 503], ['AI_DISABLED', 503], ['OVERLOADED', 429], ['TIMEOUT', 504], ['INVALID_OUTPUT', 502],
