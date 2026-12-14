@@ -1,0 +1,22 @@
+# cloudflared 로컬 관리형 Named Tunnel 설정 예시 (스펙 7.2).
+# 이 파일을 복사해 C:\Users\<사용자>\.cloudflared\config.yml 등에 두고 <...> 자리를 채운다.
+# 실제 값(UUID, credentials 경로, Access 앱 AUD 태그)이 들어간 파일은 커밋하지 않는다.
+# Quick Tunnel(trycloudflare.com)은 운영에 사용하지 않는다. docs/CLOUDFLARE.md 참고.
+
+tunnel: <TUNNEL_UUID>
+credentials-file: <CREDENTIALS_FILE>
+
+ingress:
+  # Gateway 전용 호스트. Access 정책을 통과한 요청만 127.0.0.1:8081로 전달한다.
+  - hostname: ai-api.example.com
+    service: http://127.0.0.1:8081
+    originRequest:
+      access:
+        # Tunnel 쪽에서도 Access JWT를 검증한다. Access 앱이 빠지면 요청이 거부된다.
+        required: true
+        teamName: <ZERO_TRUST_TEAM_NAME>
+        audTag:
+          - <ACCESS_APPLICATION_AUD_TAG>
+
+  # 나머지 모든 호스트는 404
+  - service: http_status:404

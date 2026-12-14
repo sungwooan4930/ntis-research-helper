@@ -1,44 +1,71 @@
 # NTIS 과제 도우미
 
-NTIS Open API와 로컬 Ollama (Gemma 3 12B)를 활용한 국가R&D 과제 신청 지원 웹서비스입니다.
+NTIS Open API와 AI(연구실 로컬 LLM + 무료 클라우드 폴백)를 활용한 국가R&D 과제 신청 지원 웹서비스입니다.
 
 ## 주요 기능
 
-1. **유사 과제 검색** - NTIS에 등록된 국가R&D 과제를 키워드로 검색
+1. **유사 과제 검색** - NTIS에 등록된 국가R&D 과제를 키워드로 검색 (AI 키워드 추천 포함)
 2. **과제 평가** - AI가 연구과제 내용을 항목별로 평가하고 개선점 제안
 3. **신청서 평가·수정** - AI가 신청서의 강점/약점을 분석하고 수정본 제안
 
-## AI 엔진: 로컬 Ollama (Gemma 3 12B)
+## AI 구성
 
-이 프로젝트의 과제 평가/신청서 검토는 외부 API 대신 로컬 Ollama로 동작합니다.
-민감한 계획서 내용이 외부로 전송되지 않습니다.
+```text
+브라우저 → Render(server.js, lib/ai 오케스트레이터)
+             ├─ 로컬: Cloudflare Tunnel(보류) → Local Gateway(:8081) → llama-server(Qwen4-35B-A3B, :9931)
+             └─ 폴백: Groq(ZDR 확인), OpenRouter(키워드만)
+```
 
-### 사전 준비
-1. [Ollama](https://ollama.com) 설치 후 실행: `ollama serve`
-2. 모델 내려받기: `ollama pull gemma3:12b`  (기본 양자화 Q4_K_M)
+- 평가·검토는 기본이 **로컬 전용**입니다. 사용자가 "외부 AI 허용"에 체크한 경우에만 검증된 클라우드(현재 Groq)로 폴백합니다. 키워드는 공개 가능한 검색어라 동의 없이 클라우드를 씁니다.
+- 로컬 연결(Cloudflare Tunnel)은 기관 승인과 도메인이 필요해 아직 활성화하지 않았습니다. 이 브랜치를 그 전에 배포하면 평가·검토는 동의한 사용자의 Groq 경로로만 동작합니다. **[DEPLOYMENT.md](DEPLOYMENT.md) 0절을 먼저 읽으세요.**
+- Gemini 무료 API는 약관상 기밀 입력이 금지되어 운영 체인에서 제외했습니다.
+
+| 문서 | 내용 |
+|---|---|
+| [DEPLOYMENT.md](DEPLOYMENT.md) | Render 환경변수, 단계적 전환, 롤백 |
+| [SECURITY.md](SECURITY.md) | 데이터 흐름, 로그 정책, 비밀키 분리, 금지사항 |
+| [docs/CLOUDFLARE.md](docs/CLOUDFLARE.md) | Tunnel + Access 14단계, 무인증 접근 테스트 |
+| [docs/OPERATIONS.md](docs/OPERATIONS.md) | 시작·중지·Watchdog, 모델 교체, 지표별 대응, NTIS IP 문제 |
+| [docs/benchmarks/](docs/benchmarks/) | 동시성·통합·품질 측정 결과 |
+| [최종 보고서](docs/superpowers/reports/2026-12-14-llm-infra-report.md) | 변경 사항, 테스트 결과, 미확인 사항, 남은 위험 |
 
 ### 환경변수 (`.env`)
+
+전체 목록과 의미는 `.env.example`과 [DEPLOYMENT.md](DEPLOYMENT.md) 1절 표를 참고하세요. 주요 항목:
+
 | 변수 | 기본값 | 설명 |
 |---|---|---|
 | `NTIS_API_KEY` | (없으면 데모모드) | NTIS Open API 인증키 |
-| `OLLAMA_HOST` | `http://localhost:11434` | Ollama 서버 주소 |
-| `OLLAMA_MODEL` | `gemma3:12b` | 사용할 모델 태그 |
-| `OLLAMA_TIMEOUT_MS` | `120000` | 생성 타임아웃(ms) |
+| `AI_ENABLED` | `true` | `false`면 AI 기능 전체 비활성 |
+| `AI_PROVIDER_ORDER` | `local,groq,openrouter` | 폴백 순서 |
+| `LOCAL_ENABLED`, `LOCAL_API_URL`, `LOCAL_API_KEY` | `false`, -, - | 연구실 Gateway 연결 |
+| `GROQ_ENABLED`, `GROQ_API_KEY`, `GROQ_PRIVACY_VERIFIED` | `false`, -, `false` | ZDR 확인 후에만 `true` |
+| `OPENROUTER_ENABLED`, `OPENROUTER_API_KEY`, `OPENROUTER_PRIVACY_VERIFIED` | `false`, -, `false` | 키워드 전용(`PRIVACY_VERIFIED`는 `false` 유지) |
+| `AI_TOTAL_TIMEOUT_MS` | `90000` | 요청 전체 한도 |
+| `ADMIN_TOKEN` | (없음) | 관리자 상태 API 토큰. 비우면 비활성 |
 | `PORT` | `3000` | 서버 포트 |
 
+### 연구실 로컬 AI 실행 (Windows)
+
+```powershell
+powershell -File scripts/init-local-secrets.ps1   # 최초 1회: 비밀키 생성
+powershell -File scripts/start-local.ps1          # llama-server + Gateway 시작
+powershell -File scripts/stop-local.ps1           # 중지(유지보수 모드)
+powershell -File scripts/stop-local.ps1 -Resume   # 유지보수 해제 후 시작
+node scripts/check-providers.js                   # 클라우드 제공자 점검
+```
+
+자세한 운영 절차는 [docs/OPERATIONS.md](docs/OPERATIONS.md).
+
 ### 실행
+
 ```bash
 npm install
-ollama pull gemma3:12b   # 최초 1회
 npm start
 ```
 
 ### 테스트
-`npm test` — `lib/llm.js` 단위 테스트(Ollama 불필요, fetch 목킹).
-
-> 배포 메모: 로컬 모델 구동에는 충분한 RAM/GPU와 상주 프로세스가 필요하므로
-> Vercel 등 서버리스 플랫폼에는 적합하지 않습니다. Node와 Ollama를 함께
-> 올릴 수 있는 서버(또는 docker compose)에 배포하세요.
+`npm test` — 단위·통합 테스트(외부 AI 호출 없음, fetch 목킹).
 
 ## 설치 방법
 
@@ -77,7 +104,7 @@ npm run dev
 
 - **백엔드**: Node.js + Express
 - **프론트엔드**: HTML + CSS + Vanilla JS
-- **AI 엔진**: 로컬 Ollama (Gemma 3 12B)
+- **AI 엔진**: 연구실 llama.cpp(Qwen4-35B-A3B) + Groq/OpenRouter 무료 폴백
 - **외부 API**: NTIS Open API
 
 ## 라이선스
@@ -86,10 +113,10 @@ MIT
 
 ## 배포 (Render 무료 호스팅)
 
-> 평가·검토는 클라우드 LLM 제공자(Groq/Gemini/OpenRouter)를 사용합니다. Render에서는 로컬 Ollama를 쓰지 않습니다.
+환경변수 표, 단계적 전환 순서, 롤백은 [DEPLOYMENT.md](DEPLOYMENT.md)에 있습니다.
 
 1. [Render](https://render.com) 가입 → **New → Blueprint** → 이 GitHub 저장소 연결(`render.yaml` 자동 인식).
-2. 환경변수 입력(대시보드, `sync:false` 항목): `NTIS_API_KEY`, `GROQ_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`. (`LLM_PROVIDERS`는 `groq,gemini,openrouter`로 기본 설정됨)
+2. 대시보드에서 `sync:false` 항목(`NTIS_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `ADMIN_TOKEN` 등)을 입력하고, 필요한 `*_ENABLED`/`*_PRIVACY_VERIFIED`를 설정합니다.
 3. Deploy. 배포 후 발급된 `https://<앱>.onrender.com` 으로 접속.
 4. 무료 플랜은 15분 유휴 시 슬립 → 첫 요청이 30~60초 걸릴 수 있습니다.
 
@@ -99,4 +126,4 @@ MIT
 - `public/privacy.html`의 문의 이메일 placeholder를 실제 주소로 교체.
 
 ### Rate limit
-- 기본: 평가/검토 분당 10회/IP, 검색 분당 30회/IP. `RATE_LIMIT_LLM`/`RATE_LIMIT_SEARCH` 환경변수로 조정.
+- 기본(IP별, 분당): 평가·검토 3회(`RATE_LIMIT_AI_HEAVY`), 키워드 10회(`RATE_LIMIT_KEYWORDS`), 검색 30회(`RATE_LIMIT_SEARCH`).
