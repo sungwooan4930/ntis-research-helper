@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "dataDir": "%USERPROFILE%\\NTISHelper",
+  "profile": "personal-rtx3070-8g",
+  "llamaServerPath": "C:\\path\\to\\llama.cpp\\llama-server.exe",
+  "modelPath": "C:\\path\\to\\models\\model-00001-of-0000N.gguf",
+  "servicePorts": { "llama": 9931, "gateway": 8081 },
+  "serviceLoras": [],
+  "overrides": {}
+}
