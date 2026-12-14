@@ -1,6 +1,6 @@
 ﻿# 로컬 AI 서버 중지 (점검 모드) / Stop local AI stack (maintenance mode)
 # -Resume : maintenance.flag 삭제 후 05-start.ps1 실행 / remove flag and start
-# 프로세스는 PID 파일 + CommandLine 검증으로만 종료한다(이름으로 종료 금지). Watchdog은 점검 모드 동안 대기만 한다.
+# 프로세스는 PID 파일 + CommandLine 검증으로만 종료한다(이름으로 종료 금지). Watchdog도 PID 파일 + CommandLine 검증으로 먼저 종료한다(-Resume 시 05-start가 다시 시작).
 param([string]$ConfigPath, [switch]$Resume)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -29,14 +29,11 @@ try {
   Set-Content -Path $FlagFile -Value (Get-Date -Format 'o') -Encoding ascii
   Write-Host '[OK] maintenance.flag 생성 (Watchdog 재시작 안 함) / created'
 
-  foreach ($role in 'gateway', 'llama') {
-    $proc = Get-ServiceProcess -Role $role -Config $cfg
-    if ($proc) {
-      Stop-Process -Id $proc.Id -Force
-      try { $proc.WaitForExit(15000) | Out-Null } catch { }
-      Write-Host "[OK] $role 종료 (PID $($proc.Id)) / stopped"
-    } else { Write-Host "[SKIP] $role 실행 중 아님 / not running" }
-    Remove-Item (Join-Path $RunDir "$role.pid") -Force -ErrorAction SilentlyContinue
+  # watchdog first (PID file + CommandLine check), so it cannot restart what we stop next; then gateway, llama
+  foreach ($role in 'watchdog', 'gateway', 'llama') {
+    $stoppedPid = Stop-NtisRole -Role $role -Config $cfg
+    if ($stoppedPid) { Write-Host "[OK] $role 종료 (PID $stoppedPid) / stopped" }
+    else { Write-Host "[SKIP] $role 실행 중 아님 / not running" }
   }
   exit 0
 } catch {

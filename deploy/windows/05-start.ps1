@@ -56,9 +56,7 @@ try {
   } else {
     $gpu = Test-GpuAvailable -Config $cfg
     if (-not $gpu.ok) {
-      $why = if ($gpu.reason -eq 'FOREIGN_LLAMA') { '다른 llama-server(개인 채팅 서버 등)가 실행 중' } else { "GPU 여유 메모리 부족 ($($gpu.freeVramMib) MiB < $($cfg.effective.minFreeVramMib) MiB)" }
-      Write-Host "[YIELD] GPU 양보 ($($gpu.reason)): $why / GPU in use, not starting" -ForegroundColor Yellow
-      Write-Host '개인 채팅 서버(또는 GPU를 쓰는 프로그램)를 먼저 종료하세요.' -ForegroundColor Yellow
+      Write-GpuYieldMessage -Gpu $gpu -Config $cfg
       exit 3
     }
     $launch = Get-LlamaLaunch -Config $cfg
@@ -85,23 +83,8 @@ try {
     Write-Host "[SKIP] Gateway 이미 실행 중 (PID $($gw.Id)) / already running"
   } else {
     if ($gw) { Stop-Process -Id $gw.Id -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 1 }
-    $node = (Get-Command node -ErrorAction Stop).Source
     Write-Host '[..] Gateway 시작 / starting'
-    # 키 단일 출처: secretsDir의 두 키 파일. Gateway는 환경변수로 받는다(dotenv는 기존 환경변수를 덮어쓰지 않음).
-    Initialize-NtisSecrets -Config $cfg | Out-Null
-    $env:LLAMA_API_KEY = (Get-Content -Raw (Join-Path $cfg.secretsDir 'llama-api-key.txt')).Trim()
-    $env:GATEWAY_API_KEY = (Get-Content -Raw (Join-Path $cfg.secretsDir 'gateway-api-key.txt')).Trim()
-    $env:LLAMA_BASE_URL = 'http://127.0.0.1:{0}/v1' -f [int]$cfg.servicePorts.llama
-    $env:PORT = [string][int]$cfg.servicePorts.gateway
-    try {
-      $g = Start-Process -FilePath $node -ArgumentList @('local-gateway/server.js') -WorkingDirectory (Get-RepoRoot) `
-        -WindowStyle Hidden -PassThru `
-        -RedirectStandardOutput (Join-Path $LogDir 'gateway.out.log') `
-        -RedirectStandardError (Join-Path $LogDir 'gateway.err.log')
-    } finally {
-      foreach ($n in 'LLAMA_API_KEY', 'GATEWAY_API_KEY', 'LLAMA_BASE_URL', 'PORT') { Remove-Item "Env:$n" -ErrorAction SilentlyContinue }
-    }
-    Set-Content -Path (Join-Path $RunDir 'gateway.pid') -Value $g.Id -Encoding ascii
+    $g = Start-NtisGateway -Config $cfg
     if (-not (Wait-Url $GwHealth 30)) { throw 'Gateway /health 응답 없음 / not healthy (gateway.err.log 확인)' }
     Write-Host "[OK] Gateway /health 200 (PID $($g.Id))"
   }

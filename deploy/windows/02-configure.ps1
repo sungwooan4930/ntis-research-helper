@@ -415,19 +415,9 @@ if ($existing -and $oldCompact -eq $newCompact) {
   Write-Host '[SKIP] config unchanged (same answers): no write, no backup.'
 } else {
   if (-not (Confirm-Ntis -Question "Write config to $ConfigPath ?" -Kind safe -Yes:$Yes)) { Write-Host '[STOP] Not written.'; exit 2 }
-  $cfgDir = Split-Path -Parent $ConfigPath
-  New-Item -ItemType Directory -Force -Path $cfgDir | Out-Null
-  $tmpPath = "$ConfigPath.new"
-  Write-Utf8NoBom $tmpPath ($newJson + "`r`n")
-  try { [void](Get-NtisConfig -ConfigPath $tmpPath) }
-  catch { Remove-Item -LiteralPath $tmpPath -Force -ErrorAction SilentlyContinue; Stop-Configure "New config failed validation, nothing changed: $($_.Exception.Message)" }
-  if ($existing) {
-    $bdir = Join-Path (Join-Path $dataDirFull 'backups') $ts
-    New-Item -ItemType Directory -Force -Path $bdir | Out-Null
-    Copy-Item -LiteralPath $ConfigPath -Destination (Join-Path $bdir 'local.json') -Force
-    Write-Host "[OK] backup: $(Join-Path $bdir 'local.json')"
-  }
-  Move-Item -LiteralPath $tmpPath -Destination $ConfigPath -Force
+  try { $bk = Save-NtisConfigFile -ConfigPath $ConfigPath -Text ($newJson + "`r`n") -BackupRoot (Join-Path $dataDirFull 'backups') }
+  catch { Stop-Configure $_.Exception.Message }
+  if ($bk) { Write-Host "[OK] backup: $bk" }
   Write-Host "[OK] config written: $ConfigPath"
 }
 

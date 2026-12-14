@@ -9,11 +9,11 @@ function Get-RepoRoot { return $script:RepoRoot }
 
 # node deploy/cli.js <args> ; optional stdin text. Returns @{ Code; Out; Err }.
 function Invoke-NtisCli {
-  param([string[]]$CliArgs, [string]$StdIn = $null)
+  param([string[]]$CliArgs, [string]$StdIn = $null, [string]$Script = $script:CliJs, [int]$TimeoutSec = 0)
   $node = (Get-Command node -ErrorAction Stop).Source
   $psi = New-Object System.Diagnostics.ProcessStartInfo
   $psi.FileName = $node
-  $q = @($script:CliJs) + $CliArgs | ForEach-Object { '"' + ($_ -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"' }
+  $q = @($Script) + $CliArgs | ForEach-Object { '"' + ($_ -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"' }
   $psi.Arguments = $q -join ' '
   $psi.UseShellExecute = $false
   $psi.CreateNoWindow = $true
@@ -30,9 +30,15 @@ function Invoke-NtisCli {
     $p.StandardInput.Close()
   }
   $errTask = $p.StandardError.ReadToEndAsync()
-  $out = $p.StandardOutput.ReadToEnd()
+  $outTask = $p.StandardOutput.ReadToEndAsync()
+  if ($TimeoutSec -gt 0) {
+    if (-not $p.WaitForExit($TimeoutSec * 1000)) {
+      try { $p.Kill() } catch { }   # our own child process only
+      return @{ Code = -1; Out = ''; Err = "timeout after ${TimeoutSec}s" }
+    }
+  }
   $p.WaitForExit()
-  return @{ Code = $p.ExitCode; Out = $out; Err = $errTask.Result.Trim() }
+  return @{ Code = $p.ExitCode; Out = $outTask.Result; Err = $errTask.Result.Trim() }
 }
 
 # 병합된 설정(config --json). 실패 시 예외: 메시지가 'NOT_CONFIGURED'로 시작하면 종료 코드 3 취급.
@@ -51,8 +57,10 @@ function Get-NtisConfig {
 
 # {exe, args} (llama-args --json). 실패 시 예외.
 function Get-LlamaLaunch {
-  param([Parameter(Mandatory)]$Config)
-  $r = Invoke-NtisCli -CliArgs @('llama-args', '--json', '--config', $Config.ConfigPath)
+  param([Parameter(Mandatory)]$Config, [string]$OverrideJson)
+  $cliArgs = @('llama-args', '--json', '--config', $Config.ConfigPath)
+  if ($OverrideJson) { $cliArgs += @('--override', $OverrideJson) }
+  $r = Invoke-NtisCli -CliArgs $cliArgs
   if ($r.Code -ne 0) { throw "llama-args 실패 (exit $($r.Code)): $($r.Err)" }
   return ($r.Out | ConvertFrom-Json)
 }
@@ -73,7 +81,7 @@ function Write-NtisLog {
 
 # PID 파일 + CommandLine 검증. 이름으로 찾지 않는다. 검증 실패(stale/PID 재사용)면 PID 파일을 지우고 $null.
 function Get-ServiceProcess {
-  param([Parameter(Mandatory)][ValidateSet('llama', 'gateway')][string]$Role, [Parameter(Mandatory)]$Config)
+  param([Parameter(Mandatory)][ValidateSet('llama', 'gateway', 'watchdog')][string]$Role, [Parameter(Mandatory)]$Config)
   $pidFile = Join-Path (Get-RunDir $Config) "$Role.pid"
   if (-not (Test-Path $pidFile)) { return $null }
   $raw = Get-Content $pidFile -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -89,6 +97,13 @@ function Get-ServiceProcess {
         if ($okProc -and $cim.ExecutablePath) {
           $okProc = [string]::Equals($cim.ExecutablePath, $Config.llamaServerPath, [StringComparison]::OrdinalIgnoreCase)
         }
+      } elseif ($Role -eq 'watchdog') {
+        # watchdog.ps1 started by 05-start with this same config path (a watchdog of another config is not ours to stop)
+        $full = $Config.ConfigPath
+        try { $full = [System.IO.Path]::GetFullPath($Config.ConfigPath) } catch { }
+        $okProc = ($cim.Name -eq 'powershell.exe') -and ($cim.CommandLine -match 'watchdog\.ps1') -and
+          ($cim.CommandLine.IndexOf($Config.ConfigPath, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or
+           $cim.CommandLine.IndexOf($full, [StringComparison]::OrdinalIgnoreCase) -ge 0)
       } else {
         $okProc = ($cim.Name -eq 'node.exe') -and ($cim.CommandLine -match 'local-gateway[\\/]server\.js')
       }
@@ -97,6 +112,50 @@ function Get-ServiceProcess {
   }
   if (-not $proc) { Remove-Item $pidFile -Force -ErrorAction SilentlyContinue }
   return $proc
+}
+
+# Stop one role by PID file + CommandLine verification (never by name). Returns the stopped PID or $null.
+function Stop-NtisRole {
+  param([Parameter(Mandatory)][ValidateSet('llama', 'gateway', 'watchdog')][string]$Role, [Parameter(Mandatory)]$Config, [int]$WaitMs = 15000)
+  $proc = Get-ServiceProcess -Role $Role -Config $Config
+  $stopped = $null
+  if ($proc) {
+    $stopped = [int]$proc.Id
+    Stop-Process -Id $stopped -Force -ErrorAction SilentlyContinue
+    try { $proc.WaitForExit($WaitMs) | Out-Null } catch { }
+  }
+  Remove-Item (Join-Path (Get-RunDir $Config) "$Role.pid") -Force -ErrorAction SilentlyContinue
+  return $stopped
+}
+
+# Start the Gateway with keys from secretsDir injected through the process environment (single source of keys).
+# The variables are set only for the duration of Start-Process; prior PORT / LLAMA_BASE_URL values are restored,
+# the two key variables are removed. Writes <role>.pid; the caller waits for /health.
+function Start-NtisGateway {
+  param([Parameter(Mandatory)]$Config, [string]$LogPrefix = 'gateway')
+  $RunDir = Get-RunDir $Config
+  $LogDir = Get-LogDir $Config
+  New-Item -ItemType Directory -Force -Path $RunDir, $LogDir | Out-Null
+  $node = (Get-Command node -ErrorAction Stop).Source
+  Initialize-NtisSecrets -Config $Config | Out-Null
+  $prevPort = [Environment]::GetEnvironmentVariable('PORT', 'Process')
+  $prevBase = [Environment]::GetEnvironmentVariable('LLAMA_BASE_URL', 'Process')
+  try {
+    $env:LLAMA_API_KEY = (Get-Content -Raw (Join-Path $Config.secretsDir 'llama-api-key.txt')).Trim()
+    $env:GATEWAY_API_KEY = (Get-Content -Raw (Join-Path $Config.secretsDir 'gateway-api-key.txt')).Trim()
+    $env:LLAMA_BASE_URL = 'http://127.0.0.1:{0}/v1' -f [int]$Config.servicePorts.llama
+    $env:PORT = [string][int]$Config.servicePorts.gateway
+    $g = Start-Process -FilePath $node -ArgumentList @('local-gateway/server.js') -WorkingDirectory (Get-RepoRoot) `
+      -WindowStyle Hidden -PassThru `
+      -RedirectStandardOutput (Join-Path $LogDir "$LogPrefix.out.log") `
+      -RedirectStandardError (Join-Path $LogDir "$LogPrefix.err.log")
+  } finally {
+    foreach ($n in 'LLAMA_API_KEY', 'GATEWAY_API_KEY') { Remove-Item "Env:$n" -ErrorAction SilentlyContinue }
+    if ($null -ne $prevPort) { $env:PORT = $prevPort } else { Remove-Item Env:PORT -ErrorAction SilentlyContinue }
+    if ($null -ne $prevBase) { $env:LLAMA_BASE_URL = $prevBase } else { Remove-Item Env:LLAMA_BASE_URL -ErrorAction SilentlyContinue }
+  }
+  Set-Content -Path (Join-Path $RunDir 'gateway.pid') -Value $g.Id -Encoding ascii
+  return $g
 }
 
 function Get-FreeVramMib {
@@ -134,6 +193,15 @@ function Test-GpuAvailable {
   return @{ ok = [bool]$d.ok; reason = $d.reason; freeVramMib = $free }
 }
 
+# GPU yield (exit 3) message shared by 05-start and 03-optimize. $Gpu = Test-GpuAvailable result.
+function Write-GpuYieldMessage {
+  param([Parameter(Mandatory)]$Gpu, [Parameter(Mandatory)]$Config)
+  $cfg = $Config
+  $why = if ($gpu.reason -eq 'FOREIGN_LLAMA') { '다른 llama-server(개인 채팅 서버 등)가 실행 중' } else { "GPU 여유 메모리 부족 ($($gpu.freeVramMib) MiB < $($cfg.effective.minFreeVramMib) MiB)" }
+  Write-Host "[YIELD] GPU 양보 ($($gpu.reason)): $why / GPU in use, not starting" -ForegroundColor Yellow
+  Write-Host '개인 채팅 서버(또는 GPU를 쓰는 프로그램)를 먼저 종료하세요.' -ForegroundColor Yellow
+}
+
 function Test-Url([string]$Url) {
   try { return ((Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec 3).StatusCode -eq 200) } catch { return $false }
 }
@@ -154,6 +222,28 @@ function New-RandomKey {
 }
 function Write-Utf8NoBom([string]$Path, [string]$Text) {
   [System.IO.File]::WriteAllText($Path, $Text, (New-Object System.Text.UTF8Encoding($false)))
+}
+
+# Validated, backed-up, atomic config write (shared by 02-configure and 03-optimize -Apply).
+# Writes <ConfigPath>.new, validates it through the Node CLI, copies an existing config to <dataDir>\backups\<ts>\local.json,
+# then moves the new file into place. Throws (nothing changed) if validation fails. Returns the backup path or $null.
+function Save-NtisConfigFile {
+  param([Parameter(Mandatory)][string]$ConfigPath, [Parameter(Mandatory)][string]$Text, [Parameter(Mandatory)][string]$BackupRoot)
+  $existing = Test-Path -LiteralPath $ConfigPath
+  New-Item -ItemType Directory -Force -Path (Split-Path -Parent $ConfigPath) | Out-Null
+  $tmpPath = "$ConfigPath.new"
+  Write-Utf8NoBom $tmpPath $Text
+  try { [void](Get-NtisConfig -ConfigPath $tmpPath) }
+  catch { Remove-Item -LiteralPath $tmpPath -Force -ErrorAction SilentlyContinue; throw "New config failed validation, nothing changed: $($_.Exception.Message)" }
+  $backup = $null
+  if ($existing) {
+    $bdir = Join-Path $BackupRoot (Get-Date -Format 'yyyyMMdd-HHmmss')
+    New-Item -ItemType Directory -Force -Path $bdir | Out-Null
+    $backup = Join-Path $bdir 'local.json'
+    Copy-Item -LiteralPath $ConfigPath -Destination $backup -Force
+  }
+  Move-Item -LiteralPath $tmpPath -Destination $ConfigPath -Force
+  return $backup
 }
 
 # 비밀키 초기화 (구 init-local-secrets): 없을 때만 생성, 폴더 ACL은 현재 사용자 한정, 키 값은 출력하지 않음.
