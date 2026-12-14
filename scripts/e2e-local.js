@@ -674,9 +674,11 @@ async function qualityset(flags) {
       process.exit(1);
     }
   }, (Number(flags['max-minutes']) || (quick ? 18 : 90)) * 60000 + 240000);
-  const srv = await startServer('quality-set');
   let q;
-  try { q = await runQ1(srv, idxs); } finally { await stopServer(srv); clearTimeout(hard); }
+  try {
+    const srv = await startServer('quality-set');
+    try { q = await runQ1(srv, idxs); } finally { await stopServer(srv); }
+  } finally { clearTimeout(hard); } // every exit path, including a failed startServer
   writeJsonAtomic(file, { schemaVersion: 1, startedAt, finishedAt: new Date().toISOString(), ...CTX.meta, quality: { quick, cases: idxs.length, truncated: overDeadline(), ...q.summary } });
   console.log(`saved ${file}`);
 }
