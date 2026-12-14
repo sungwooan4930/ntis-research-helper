@@ -207,6 +207,7 @@ function Resolve-LlamaAssets([int]$Build, [string]$CudaAsset) {
   [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
   $tag = "b$Build"
   $base = "https://github.com/ggml-org/llama.cpp/releases/download/$tag"
+  $relPrefix = 'https://github.com/ggml-org/llama.cpp/releases/download/'
   $assets = $null
   try {
     $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/ggml-org/llama.cpp/releases/tags/$tag" -Headers @{ 'User-Agent' = 'ntis-deploy' } -TimeoutSec 30
@@ -225,6 +226,9 @@ function Resolve-LlamaAssets([int]$Build, [string]$CudaAsset) {
       $a = $assets | Where-Object { $_.name -eq $mainName } | Select-Object -First 1
       $b = $assets | Where-Object { $_.name -eq $rtName } | Select-Object -First 1
       if ($a -and $b) {
+        foreach ($x in @($a, $b)) {
+          if (-not ([string]$x.browser_download_url).StartsWith($relPrefix, [StringComparison]::Ordinal)) { throw "Unexpected download URL (not $relPrefix): $($x.browser_download_url)" }
+        }
         return @{
           main   = @{ name = $mainName; url = $a.browser_download_url; size = [int64]$a.size; digest = (Get-Prop $a 'digest') }
           cudart = @{ name = $rtName; url = $b.browser_download_url; size = [int64]$b.size; digest = (Get-Prop $b 'digest') }
@@ -251,7 +255,7 @@ function Resolve-LlamaAssets([int]$Build, [string]$CudaAsset) {
 function Install-LlamaRelease([int]$Build, [string]$CudaAsset) {
   $target = Join-Path (Join-Path $dataDirFull 'llama.cpp') "b$Build"
   $exe = Join-Path $target 'llama-server.exe'
-  if (Test-Path -LiteralPath $exe) { Write-Host "[SKIP] already extracted: $target"; return $exe }
+  if ((Test-Path -LiteralPath $exe) -and (Test-Path -LiteralPath (Join-Path $target '.ntis-complete'))) { Write-Host "[SKIP] already extracted: $target"; return $exe }
   $assets = Resolve-LlamaAssets -Build $Build -CudaAsset $CudaAsset
   $totalMB = [math]::Round(($assets.main.size + $assets.cudart.size) / 1MB)
   Write-Host ''
@@ -260,8 +264,14 @@ function Install-LlamaRelease([int]$Build, [string]$CudaAsset) {
   Write-Host ("  {0}  ({1} MB)" -f $assets.cudart.name, [math]::Round($assets.cudart.size / 1MB))
   Write-Host "  Extracts to: $target  (your existing llama.cpp is not touched)"
   if (-not (Confirm-Ntis -Question "Download about $totalMB MB now?" -Kind restricted -Yes:$Yes -AllowDownload:$AllowDownload)) { return $null }
+  $unverified = @($assets.main, $assets.cudart | Where-Object { -not ($_.digest -and ([string]$_.digest) -match '^sha256:[0-9a-fA-F]{64}$') })
+  if ($unverified.Count -gt 0) {
+    # Never auto-accepted: neither -Yes nor -AllowDownload applies here.
+    if (-not (Confirm-Ntis -Question 'This download cannot be verified (no published SHA-256). Continue?' -Kind restricted)) { return $null }
+  }
   $dlDir = Join-Path $dataDirFull 'downloads'
-  New-Item -ItemType Directory -Force -Path $dlDir, $target | Out-Null
+  New-Item -ItemType Directory -Force -Path $dlDir | Out-Null
+  $zips = @()
   $old = $ProgressPreference; $ProgressPreference = 'SilentlyContinue'
   try {
     foreach ($k in @('main', 'cudart')) {
@@ -269,15 +279,16 @@ function Install-LlamaRelease([int]$Build, [string]$CudaAsset) {
       $zip = Join-Path $dlDir $a.name
       Write-Host "Downloading $($a.name) ..."
       Invoke-WebRequest -Uri $a.url -OutFile $zip -UseBasicParsing
-      if ($a.digest -and ([string]$a.digest) -match '^sha256:(.+)$') {
+      if ($a.digest -and ([string]$a.digest) -match '^sha256:([0-9a-fA-F]{64})$') {
         $want = $Matches[1].ToLowerInvariant()
         $got = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
         if ($got -ne $want) { Remove-Item -LiteralPath $zip -Force; throw "SHA256 mismatch for $($a.name); file deleted. Try again." }
         Write-Host '[OK] sha256 verified'
-      } else { Write-Host '[WARN] no published digest to verify' }
-      Expand-Archive -LiteralPath $zip -DestinationPath $target -Force
+      } else { Write-Host '[WARN] not verified (confirmed by user)' }
+      $zips += $zip
     }
   } finally { $ProgressPreference = $old }
+  [void](Install-ZipSet -Zips $zips -Target $target -TempRoot (Join-Path (Join-Path $dataDirFull 'llama.cpp') '.tmp'))
   if (-not (Test-Path -LiteralPath $exe)) { throw "llama-server.exe not found after extracting into $target" }
   return $exe
 }

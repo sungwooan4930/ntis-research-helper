@@ -181,12 +181,29 @@ function Initialize-NtisSecrets {
     Write-Host '[OK] llama-api-key.txt 생성 / created'
   }
 
+  # gateway-api-key.txt: secretsDir is the single source for both keys (05-start passes them to the Gateway via env).
+  # Seed from an existing local-gateway/.env GATEWAY_API_KEY so current clients keep working; else generate.
+  $gatewayKey = Join-Path $secretsDir 'gateway-api-key.txt'
+  $gatewayValue = $null
+  if (Test-Path $gatewayKey) {
+    Write-Host '[SKIP] gateway-api-key.txt already exists'
+  } else {
+    if (Test-Path $envFile) {
+      foreach ($l in (Get-Content $envFile)) {
+        if ($l -match '^GATEWAY_API_KEY=(.+)$' -and $Matches[1].Trim()) { $gatewayValue = $Matches[1].Trim(); break }
+      }
+    }
+    if ($gatewayValue) { Write-Host '[OK] gateway-api-key.txt seeded from existing local-gateway/.env' }
+    else { $gatewayValue = New-RandomKey; Write-Host '[OK] gateway-api-key.txt created' }
+    Write-Utf8NoBom $gatewayKey $gatewayValue
+  }
+
   if (Test-Path $envFile) {
     Write-Host '[SKIP] local-gateway/.env 이미 있음 / already exists'
   } else {
     if (-not (Test-Path $envExample)) { throw ".env.example 없음 / missing: $envExample" }
     if (-not $llamaValue) { $llamaValue = (Get-Content -Raw $llamaKey).Trim() }
-    $gatewayValue = New-RandomKey
+    $gatewayValue = (Get-Content -Raw $gatewayKey).Trim()
     $lp = [int]$Config.servicePorts.llama
     $gp = [int]$Config.servicePorts.gateway
     $lines = foreach ($l in (Get-Content $envExample)) {
@@ -268,4 +285,54 @@ function Update-SessionPath {
   $m = [Environment]::GetEnvironmentVariable('Path', 'Machine')
   $u = [Environment]::GetEnvironmentVariable('Path', 'User')
   $env:Path = (@($m, $u) | Where-Object { $_ }) -join ';'
+}
+
+# ---- safe zip extraction (used by 02-configure) ----
+
+# Extract a zip into $Dest. Every entry's resolved full path must stay under $Dest (zip-slip guard);
+# if any entry escapes, throws BEFORE writing anything.
+function Expand-ZipSafe {
+  param([Parameter(Mandatory)][string]$Zip, [Parameter(Mandatory)][string]$Dest)
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  New-Item -ItemType Directory -Force -Path $Dest | Out-Null
+  $root = [System.IO.Path]::GetFullPath($Dest).TrimEnd('\') + '\'
+  $za = [System.IO.Compression.ZipFile]::OpenRead($Zip)
+  try {
+    $plan = @()
+    foreach ($e in $za.Entries) {
+      $full = [System.IO.Path]::GetFullPath((Join-Path $root ($e.FullName -replace '/', '\')))
+      if (-not $full.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "Unsafe zip entry rejected (path escapes target): $($e.FullName)"
+      }
+      $plan += , @($e, $full)
+    }
+    foreach ($item in $plan) {
+      $e = $item[0]; $full = $item[1]
+      if ($e.FullName.EndsWith('/') -or $e.FullName.EndsWith('\')) { New-Item -ItemType Directory -Force -Path $full | Out-Null; continue }
+      New-Item -ItemType Directory -Force -Path (Split-Path -Parent $full) | Out-Null
+      [System.IO.Compression.ZipFileExtensions]::ExtractToFile($e, $full, $true)
+    }
+  } finally { $za.Dispose() }
+}
+
+# Extract all zips into a temp folder under $TempRoot, write the completion marker, then move into $Target.
+# A $Target without the marker is treated as incomplete: renamed aside (not deleted) and re-extracted.
+function Install-ZipSet {
+  param([Parameter(Mandatory)][string[]]$Zips, [Parameter(Mandatory)][string]$Target, [Parameter(Mandatory)][string]$TempRoot)
+  $marker = '.ntis-complete'
+  if (Test-Path -LiteralPath (Join-Path $Target $marker)) { return $false }
+  New-Item -ItemType Directory -Force -Path $TempRoot | Out-Null
+  $tmp = Join-Path $TempRoot ('extract-' + [Guid]::NewGuid().ToString('N'))
+  try {
+    foreach ($z in $Zips) { Expand-ZipSafe -Zip $z -Dest $tmp }
+    Write-Utf8NoBom (Join-Path $tmp $marker) ((Get-Date).ToString('o'))
+    if (Test-Path -LiteralPath $Target) {
+      Move-Item -LiteralPath $Target -Destination ($Target + '.incomplete-' + (Get-Date -Format 'yyyyMMddHHmmss'))
+    }
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Target) | Out-Null
+    Move-Item -LiteralPath $tmp -Destination $Target
+  } finally {
+    if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
+  }
+  return $true
 }
