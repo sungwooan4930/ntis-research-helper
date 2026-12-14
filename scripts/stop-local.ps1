@@ -3,6 +3,7 @@
 param([switch]$Resume)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'lib-local.ps1')
 
 $FlagFile = 'C:\LocalLLM\maintenance.flag'
 $PidFile  = 'C:\LocalLLM\run\gateway.pid'
@@ -21,15 +22,9 @@ try {
 
   # Gateway: 기록된 PID로만 종료 (node 이름으로 종료 금지)
   $stopped = $false
-  if (Test-Path $PidFile) {
-    $raw = (Get-Content $PidFile | Select-Object -First 1)
-    $id = 0
-    if ([int]::TryParse("$raw".Trim(), [ref]$id)) {
-      $p = Get-Process -Id $id -ErrorAction SilentlyContinue
-      if ($p -and $p.ProcessName -eq 'node') { Stop-Process -Id $id -Force; $stopped = $true }
-    }
-    Remove-Item $PidFile -Force -ErrorAction SilentlyContinue
-  }
+  $gw = Get-GatewayProcess
+  if ($gw) { Stop-Process -Id $gw.Id -Force; $stopped = $true }
+  Remove-Item $PidFile -Force -ErrorAction SilentlyContinue
   if ($stopped) { Write-Host '[OK] Gateway 종료 / stopped' } else { Write-Host '[SKIP] Gateway 실행 중 아님 / not running' }
 
   $ll = @(Get-Process llama-server -ErrorAction SilentlyContinue)

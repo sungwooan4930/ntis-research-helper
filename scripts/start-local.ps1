@@ -1,6 +1,7 @@
 ﻿# 로컬 AI 서버 시작 (llama-server -> Gateway) / Start local AI stack (idempotent)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'lib-local.ps1')
 
 $RepoRoot   = Split-Path -Parent $PSScriptRoot
 $LogDir     = 'C:\LocalLLM\logs'
@@ -22,15 +23,6 @@ function Wait-Url([string]$Url, [int]$Sec) {
   }
   return $false
 }
-function Get-GatewayPid {
-  if (-not (Test-Path $PidFile)) { return $null }
-  $raw = (Get-Content $PidFile -ErrorAction SilentlyContinue | Select-Object -First 1)
-  $id = 0
-  if (-not [int]::TryParse("$raw".Trim(), [ref]$id)) { return $null }
-  $p = Get-Process -Id $id -ErrorAction SilentlyContinue
-  if ($p -and $p.ProcessName -eq 'node') { return $id }
-  return $null
-}
 
 try {
   New-Item -ItemType Directory -Force -Path $LogDir, $RunDir | Out-Null
@@ -50,11 +42,11 @@ try {
   Write-Host '[OK] llama-server /health 200'
 
   # 2) Gateway
-  $gwPid = Get-GatewayPid
-  if ($gwPid -and (Test-Url $GwHealth)) {
-    Write-Host "[SKIP] Gateway 이미 실행 중 (PID $gwPid) / already running"
+  $gw = Get-GatewayProcess
+  if ($gw -and (Test-Url $GwHealth)) {
+    Write-Host "[SKIP] Gateway 이미 실행 중 (PID $($gw.Id)) / already running"
   } else {
-    if ($gwPid) { Stop-Process -Id $gwPid -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 1 }
+    if ($gw) { Stop-Process -Id $gw.Id -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 1 }
     if (-not (Test-Path (Join-Path $RepoRoot 'local-gateway\.env'))) { throw 'local-gateway/.env 없음: init-local-secrets.ps1 먼저 실행 / run init-local-secrets.ps1 first' }
     $node = (Get-Command node -ErrorAction Stop).Source
     Write-Host '[..] Gateway 시작 / starting'
