@@ -262,7 +262,7 @@ try {
     for ($i = 0; $i -lt $paths.Count; $i++) { if (Test-Path -LiteralPath (Join-Path $Repo $paths[$i]) -PathType Leaf) { $existing += $paths[$i]; $existingBlobs += $blobs[$i] } }
     $saved = 0
     if ($existing.Count -gt 0) {
-      $hh = Invoke-NtisGit -Repo $Repo -GitArgs @('hash-object', '--no-filters', '--stdin-paths') -StdIn (($existing -join "`n") + "`n") -TimeoutSec 300
+      $hh = Invoke-NtisGit -Repo $Repo -GitArgs @('hash-object', '--stdin-paths') -StdIn (($existing -join "`n") + "`n") -TimeoutSec 300
       $hashes = @($hh.Out -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
       if ($hh.Code -ne 0 -or $hashes.Count -ne $existing.Count) { throw 'could not hash existing files for the conflict backup' }
       for ($i = 0; $i -lt $existing.Count; $i++) {
