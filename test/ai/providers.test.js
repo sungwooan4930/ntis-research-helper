@@ -52,6 +52,16 @@ test('chat json_object body and providerBody', async () => {
   assert.deepStrictEqual(body.provider, { order: ['summary'] });
 });
 
+test('chat extraBody (object/function) is merged at top level', async () => {
+  mockFetch(() => jsonRes(200, OK_CHAT));
+  await chat({ extraBody: { reasoning: { enabled: false } } }).generate(baseReq);
+  assert.deepStrictEqual(JSON.parse(calls[0].init.body).reasoning, { enabled: false });
+  await chat({ extraBody: (req) => ({ tag: req.task }) }).generate(baseReq);
+  assert.strictEqual(JSON.parse(calls[1].init.body).tag, 'summary');
+  await chat().generate(baseReq);
+  assert.strictEqual('reasoning' in JSON.parse(calls[2].init.body), false);
+});
+
 test('chat 429 with Retry-After', async () => {
   mockFetch(() => jsonRes(429, { error: 'secret body' }, { 'Retry-After': '3' }));
   await assert.rejects(chat().generate(baseReq), (e) => {

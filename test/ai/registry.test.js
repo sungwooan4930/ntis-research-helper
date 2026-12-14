@@ -91,10 +91,13 @@ test('OpenRouter providerBody: cloud_allowed는 zdr', async () => {
     await d.provider.generate(mk('cloud_allowed'));
     assert.deepStrictEqual(sent.provider, { zdr: true, data_collection: 'deny', require_parameters: true });
     assert.strictEqual(sent.response_format.type, 'json_schema');
+    assert.deepStrictEqual(sent.reasoning, { enabled: false }); // 최상위(provider 안이 아님)
+    assert.strictEqual(sent.provider.reasoning, undefined);
     await d.provider.generate(mk('public_keywords'));
     assert.deepStrictEqual(sent.provider, { require_parameters: true });
     await byId(buildRegistry(loadConfig(FULL)), 'groq').provider.generate(mk('cloud_allowed'));
     assert.strictEqual(sent.response_format.type, 'json_object');
     assert.strictEqual(sent.provider, undefined);
+    assert.strictEqual(sent.reasoning, undefined); // groq 본문에는 추가 최상위 파라미터 없음
   } finally { global.fetch = orig; }
 });

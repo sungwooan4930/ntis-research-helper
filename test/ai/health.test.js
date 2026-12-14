@@ -163,9 +163,16 @@ test('monitor: 일시적 네트워크 오류(CHECK_FAILED)는 disable/강등하�
   s.mon.stop();
 });
 
-test('monitor: ZDR 점검만 실패해도 privacyVerified는 유지', async () => {
+test('health: zdr CHECK_FAILED demotes privacyVerified (fail closed)', async () => {
   const s = setup({ routes: { ...GOOD(), '/endpoints/zdr': jsonRes(500, {}) } });
   await s.mon.firstRun;
+  assert.strictEqual(s.descriptors[1].privacyVerified, false);
+  assert.strictEqual(s.breaker.state('openrouter').state, 'CLOSED'); // 키워드 용도는 유지
+  s.state.routes = { ...GOOD(), '/endpoints/zdr': jsonRes(500, {}) };
+  await s.mon.runOnce();
+  assert.strictEqual(s.descriptors[1].privacyVerified, false); // 불확실하면 계속 강등
+  s.state.routes = GOOD(); // 성공 + zdrFree:true 일 때만 복원
+  await s.mon.runOnce();
   assert.strictEqual(s.descriptors[1].privacyVerified, true);
   s.mon.stop();
 });

@@ -50,6 +50,7 @@ async function main() {
     const p = createChatProvider({
       id: 'openrouter', baseUrl: 'https://openrouter.ai/api/v1', apiKey: config.openrouter.apiKey, model: config.openrouter.model, responseFormat: 'json_schema',
       providerBody: () => ({ require_parameters: true }),
+      extraBody: { reasoning: { enabled: false } }, // registry.js와 동일
     });
     rows.push({ provider: 'openrouter', enabled: flagOf('openrouter'), model: config.openrouter.model, exists: yn(exists), free: yn(h.reason === 'CHECK_FAILED' ? null : h.free), zdrFree: yn(h.reason ? null : h.zdrFree), health: h.reason || h.zdrReason || 'ok', call: await synthetic(p, 30000) });
   }
