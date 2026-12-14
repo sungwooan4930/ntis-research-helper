@@ -34,3 +34,11 @@ test('tasks: injection guard', () => {
   }
   assert.ok(TASKS.evaluation.buildMessages('x')[0].content.includes('너는 국가 연구개발과제 평가를 지원하는 시스템이다.'));
 });
+
+test('tasks: review prompt bounds revisedContent length (runaway generation guard)', () => {
+  const sys = TASKS.review.buildMessages('x')[0].content;
+  assert.ok(sys.includes('1,200~1,500자'));
+  assert.ok(sys.includes('1,500자를 넘기지'));
+  // 평가·키워드 프롬프트는 영향 없음
+  assert.ok(!TASKS.evaluation.buildMessages('x')[0].content.includes('1,500자'));
+});
