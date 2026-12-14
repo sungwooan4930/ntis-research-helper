@@ -100,3 +100,15 @@ test('profile: unknown name rejected', () => {
   assert.throws(() => loadProfile('../x'), (e) => e instanceof ConfigError);
   assert.throws(() => loadProfile('nonexistent'), (e) => e instanceof ConfigError);
 });
+
+test('profile: lab parallel is null (no -np), personal stays 1; override may set null', () => {
+  assert.strictEqual(loadProfile('lab-rtx3060-12g').parallel, null);
+  assert.strictEqual(loadProfile('personal-rtx3070-8g').parallel, 1);
+  const c = loadLocalConfig(tmpConfig(base({ overrides: { parallel: null } })));
+  assert.strictEqual(mergeProfile(c, loadProfile(c.profile)).parallel, null);
+});
+
+test('config: unresolvable %VAR% in dataDir throws INVALID', () => {
+  const c = loadLocalConfig(tmpConfig(base()));
+  assert.throws(() => resolveDataDir(c, {}), (e) => e instanceof ConfigError && e.code === 'INVALID');
+});

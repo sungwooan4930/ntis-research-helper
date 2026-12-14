@@ -48,6 +48,7 @@ function main(argv, io = {}) {
   } catch (e) {
     if (e instanceof ConfigError) {
       err(`${e.code}: ${e.message}`);
+      if (e.code === 'USAGE') return 2;
       return e.code === 'NOT_CONFIGURED' ? 3 : 1;
     }
     throw e;

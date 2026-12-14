@@ -1,7 +1,7 @@
 {
   "name": "lab-rtx3060-12g",
   "ctx": 65536,
-  "parallel": 1,
+  "parallel": null,
   "ctk": "q8_0",
   "ctv": "q8_0",
   "ub": 1024,

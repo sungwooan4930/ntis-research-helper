@@ -43,7 +43,7 @@ const CONFIG_SCHEMA = {
       default: {},
       properties: {
         ctx: { type: 'integer', minimum: 512 },
-        parallel: { type: 'integer', minimum: 1 },
+        parallel: { type: ['integer', 'null'], minimum: 1 },
         ctk: kv,
         ctv: kv,
         ub: { type: 'integer', minimum: 1 },
@@ -58,11 +58,12 @@ const CONFIG_SCHEMA = {
 const PROFILE_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['name', 'ctx', 'parallel', 'ctk', 'ctv', 'ub', 'moeCacheMib', 'fit', 'extraArgs', 'minFreeVramMib'],
+  required: ['name', 'ctx', 'ctk', 'ctv', 'ub', 'moeCacheMib', 'fit', 'extraArgs', 'minFreeVramMib'],
   properties: {
     name: { type: 'string', minLength: 1 },
     ctx: { type: 'integer', minimum: 512 },
-    parallel: { type: 'integer', minimum: 1 },
+    // null/absent = emit no -np (llama-server default slot count)
+    parallel: { type: ['integer', 'null'], minimum: 1 },
     ctk: kv,
     ctv: kv,
     ub: { type: 'integer', minimum: 1 },
@@ -121,7 +122,10 @@ function loadLocalConfig(file = DEFAULT_CONFIG_PATH) {
 function expandEnv(str, env) {
   return str.replace(/%([^%]+)%/g, (m, name) => {
     const key = Object.keys(env).find((k) => k.toLowerCase() === name.toLowerCase());
-    return key !== undefined && env[key] !== undefined ? env[key] : m;
+    if (key === undefined || env[key] === undefined || env[key] === '') {
+      throw new ConfigError('INVALID', `cannot resolve ${m} in path: ${str}`);
+    }
+    return env[key];
   });
 }
 
