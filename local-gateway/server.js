@@ -12,6 +12,8 @@ const { logAIEvent } = require('../lib/ai/log');
 const { requireAuth } = require('./auth');
 const { callLlama } = require('./inference');
 const { checkLlamaReady } = require('./health');
+const { createContextProbe } = require('./context');
+const { isAuthorized } = require('./auth');
 
 const DEFAULT_LLAMA_BASE_URL = 'http://127.0.0.1:9931/v1';
 const DEFAULT_MODEL_ALIAS = 'ntis-local-qwen4';
@@ -78,7 +80,7 @@ function sanitizeRequestId(id) {
   return s || undefined;
 }
 
-function sendError(res, code, message) {
+function sendError(res, code, message, extra) {
   if (!Object.prototype.hasOwnProperty.call(ERRORS, code)) {
     code = 'UNAVAILABLE';
     message = undefined;
@@ -91,7 +93,7 @@ function sendError(res, code, message) {
   }
   if (res.writableEnded || res.destroyed) return;
   const [status, dflt] = ERRORS[code];
-  res.status(status).json({ error: { code, message: message || dflt } });
+  res.status(status).json({ error: { code, message: message || dflt, ...extra } });
 }
 
 function createGatewayApp({ config, fetchImpl = fetch }) {
@@ -108,7 +110,19 @@ function createGatewayApp({ config, fetchImpl = fetch }) {
 
   const auth = requireAuth(config.gatewayApiKey, (res) => sendError(res, 'AUTH'));
 
-  app.get('/health', (req, res) => res.json({ status: 'ok' }));
+  // 컨텍스트 한도 프로브(/props n_ctx 60초 캐시). 시작 시 미리 조회(실패해도 무시).
+  const probe = createContextProbe({ config, fetchImpl });
+  probe.getNCtx().catch(() => {});
+
+  // 무인증 응답은 최소('ok')로 유지(시작 스크립트·Watchdog 사용). 유효한 Gateway 키가 있으면 한도 정보 추가.
+  app.get('/health', async (req, res) => {
+    if (!isAuthorized(req.headers.authorization, config.gatewayApiKey)) return res.json({ status: 'ok' });
+    try {
+      return res.json({ status: 'ok', ...(await probe.effectiveMaxChars()) });
+    } catch (_) {
+      return res.json({ status: 'ok' });
+    }
+  });
 
   app.get('/ready', auth, async (req, res, next) => {
     try {
@@ -168,6 +182,13 @@ function createGatewayApp({ config, fetchImpl = fetch }) {
 
     const { signal } = ctx.controller;
     if (signal.aborted) return undefined;
+
+    // 실제 컨텍스트 기준 예산(추론 전). /props·/tokenize 실패 시 null → 정적 한도만 적용.
+    const budget = await probe.check({ task, text, signal });
+    if (signal.aborted) return undefined;
+    if (budget && !budget.ok) {
+      return sendError(res, 'INPUT_TOO_LONG', `현재 AI 서버 기준 최대 약 ${budget.limitChars.toLocaleString('en-US')}자까지 분석할 수 있습니다.`, { limitChars: budget.limitChars });
+    }
     try {
       const { value, queueMs } = await limiter.run(
         () => callLlama({ task, text, signal, config, fetchImpl }),

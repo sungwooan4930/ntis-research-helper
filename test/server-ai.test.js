@@ -221,3 +221,20 @@ test('request that completes normally does not abort its signal', async () => {
     assert.strictEqual(orch.calls[0].signal.aborted, false);
   });
 });
+
+test('server: 413 message uses limit when present', async () => {
+  const orch = fakeOrchestrator(async () => { throw new AIError('INPUT_TOO_LONG', 'HTTP 413', { limit: 5123, provider: 'local' }); });
+  await withServer({ orchestrator: orch }, async (base) => {
+    const r = await post(base, '/api/review', { content: 'x' });
+    assert.strictEqual(r.status, 413);
+    assert.strictEqual((await r.json()).error, '현재 AI 서버 기준 최대 약 5,123자까지 분석할 수 있습니다.');
+  });
+});
+
+test('server: 413 without limit keeps existing message', async () => {
+  const orch = fakeOrchestrator(async () => { throw new AIError('INPUT_TOO_LONG', '기존 문구', { provider: 'local' }); });
+  await withServer({ orchestrator: orch }, async (base) => {
+    const r = await post(base, '/api/review', { content: 'x' });
+    assert.strictEqual((await r.json()).error, '기존 문구');
+  });
+});

@@ -36,10 +36,18 @@ const abortError = () => new DOMException('This operation was aborted', 'AbortEr
 // 가짜 llama-server. hold() 모드에서는 각 호출이 release될 때까지 대기한다(signal abort 시 reject).
 function fakeLlama() {
   const calls = [];
+  const aux = []; // /props·/tokenize 호출(calls와 분리해 기존 호출 수 단언 유지)
+  let propsReply = () => new Response('{"error":"nope"}', { status: 500 }); // 기본: /props 실패 → 정적 한도
+  let tokenizeReply = (body) => new Response(JSON.stringify({ tokens: new Array([...body.content].length).fill(1) }), { status: 200 });
   let mode = 'auto';
   let reply = () => llamaResponse(OK_KW);
   const waiters = [];
   async function fetchImpl(url, init = {}) {
+    if (/\/(props|tokenize)$/.test(String(url))) {
+      const body = init.body ? JSON.parse(init.body) : undefined;
+      aux.push({ url: String(url), init, body });
+      return String(url).endsWith('/props') ? propsReply() : tokenizeReply(body);
+    }
     const call = { url: String(url), init, body: init.body ? JSON.parse(init.body) : undefined, aborted: false };
     calls.push(call);
     const signal = init.signal;
@@ -54,6 +62,9 @@ function fakeLlama() {
   }
   return {
     calls,
+    aux,
+    setProps(fn) { propsReply = fn; },
+    setTokenize(fn) { tokenizeReply = fn; },
     fetchImpl,
     hold() { mode = 'hold'; },
     setReply(fn) { reply = fn; },
@@ -482,4 +493,106 @@ test('gateway: log lines never contain request text', async () => {
   assert.strictEqual(JSON.parse(lines[3]).errorCode, 'AUTH');
   assert.strictEqual(JSON.parse(lines[4]).task, undefined, 'unknown task name must not be logged');
   assert.strictEqual(JSON.parse(lines[5]).errorCode, 'UNAVAILABLE');
+});
+
+// ---------- 컨텍스트 기반 입력 한도 ----------
+
+const propsRes = (nCtx) => () => new Response(JSON.stringify({ default_generation_settings: { n_ctx: nCtx }, total_slots: 1 }), { status: 200 });
+const tokensRes = (n) => new Response(JSON.stringify({ tokens: new Array(n).fill(1) }), { status: 200 });
+
+test('gateway: over-context review → INPUT_TOO_LONG with limitChars, no completion call', async () => {
+  const llama = fakeLlama();
+  llama.setProps(propsRes(8192));
+  llama.setTokenize(() => tokensRes(9000)); // 스텁: 어떤 입력이든 9000토큰
+  await withGateway({ llama }, async ({ base }) => {
+    const j = await expectError(await postTask(base, task('review', '가'.repeat(8000))), 413, 'INPUT_TOO_LONG');
+    assert.strictEqual(typeof j.error.limitChars, 'number');
+    assert.ok(j.error.limitChars >= 0 && j.error.limitChars < 8000, String(j.error.limitChars));
+    assert.strictEqual(llama.taskCalls().length, 0);
+    assert.ok(!JSON.stringify(j).includes('가가가'), 'no user text in error body');
+  });
+});
+
+test('gateway: limitChars = floor((nCtx - maxOut - 64 - systemTokens) * charsPerToken)', async () => {
+  const llama = fakeLlama();
+  llama.setProps(propsRes(8192));
+  const TEXT = '나'.repeat(4000);
+  // 본문 4000자 = 4000토큰(1자/토큰), 시스템 2000토큰 → 전체 6000, 한도 = (8192-2560-64-2000)*1
+  llama.setTokenize((b) => tokensRes(b.content === TEXT ? 4000 : 6000));
+  await withGateway({ llama }, async ({ base }) => {
+    const j = await expectError(await postTask(base, task('review', TEXT)), 413, 'INPUT_TOO_LONG');
+    // 6000 + 2560 + 64 > 8192 → 초과
+    assert.strictEqual(j.error.limitChars, 3568);
+  });
+});
+
+test('gateway: within budget passes to llama', async () => {
+  const llama = fakeLlama();
+  llama.setProps(propsRes(16384));
+  llama.setReply(() => llamaResponse(OK_KW));
+  await withGateway({ llama }, async ({ base }) => {
+    const res = await postTask(base, task('keywords', '양자 암호 연구'));
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(llama.taskCalls().length, 1);
+    assert.ok(llama.aux.some((c) => c.url.endsWith('/tokenize')));
+  });
+});
+
+test('gateway: /props failure → falls back to static limits (no 413 from budget)', async () => {
+  const llama = fakeLlama(); // 기본 /props 500
+  llama.setReply(() => llamaResponse(OK_KW));
+  await withGateway({ llama }, async ({ base }) => {
+    const res = await postTask(base, task('keywords', '양자 암호 연구'));
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(llama.taskCalls().length, 1);
+    assert.ok(!llama.aux.some((c) => c.url.endsWith('/tokenize')));
+  });
+});
+
+test('gateway: /tokenize failure → falls back to static limits', async () => {
+  const llama = fakeLlama();
+  llama.setProps(propsRes(8192));
+  llama.setTokenize(() => new Response('x', { status: 500 }));
+  llama.setReply(() => llamaResponse(OK_KW));
+  await withGateway({ llama }, async ({ base }) => {
+    assert.strictEqual((await postTask(base, task('keywords', '양자'))).status, 200);
+  });
+});
+
+test('gateway: /props n_ctx cached for 60s, sent with llama bearer', async () => {
+  const llama = fakeLlama();
+  llama.setProps(propsRes(16384));
+  llama.setReply(() => llamaResponse(OK_KW));
+  await withGateway({ llama, env: { LLAMA_API_KEY: LLAMA_KEY } }, async ({ base }) => {
+    await postTask(base, task('keywords', '양자'));
+    await postTask(base, task('keywords', '양자'));
+    const props = llama.aux.filter((c) => c.url.endsWith('/props'));
+    assert.strictEqual(props.length, 1);
+    assert.strictEqual(props[0].url, 'http://127.0.0.1:9931/props');
+    assert.strictEqual(new Headers(props[0].init.headers).get('authorization'), `Bearer ${LLAMA_KEY}`);
+  });
+});
+
+test('gateway: authenticated /health reports nCtx and effectiveMaxChars; unauthenticated stays minimal', async () => {
+  const llama = fakeLlama();
+  llama.setProps(propsRes(8192));
+  llama.setTokenize((b) => tokensRes(Math.min(b.content.length, 1000)));
+  await withGateway({ llama }, async ({ base }) => {
+    const j = await (await fetch(`${base}/health`, { headers: auth() })).json();
+    assert.strictEqual(j.status, 'ok');
+    assert.strictEqual(j.nCtx, 8192);
+    for (const name of ['evaluation', 'review', 'keywords']) {
+      assert.ok(j.effectiveMaxChars[name] <= TASKS[name].maxInputChars);
+    }
+    assert.ok(j.effectiveMaxChars.review < 20000, 'context estimate must lower review limit at 8K');
+    assert.deepStrictEqual(await (await fetch(`${base}/health`)).json(), { status: 'ok' });
+  });
+});
+
+test('gateway: /health without /props → nCtx null, static limits', async () => {
+  await withGateway({}, async ({ base }) => {
+    const j = await (await fetch(`${base}/health`, { headers: auth() })).json();
+    assert.strictEqual(j.nCtx, null);
+    assert.deepStrictEqual(j.effectiveMaxChars, { evaluation: 15000, review: 20000, keywords: 3000 });
+  });
 });

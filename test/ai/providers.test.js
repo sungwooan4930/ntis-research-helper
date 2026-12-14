@@ -165,3 +165,13 @@ test('local checkReady', async () => {
   mockFetch(() => { throw new Error('down'); });
   assert.strictEqual(await p.checkReady(), false);
 });
+
+test('local: 413 body limitChars → AIError.limit', async () => {
+  const p = createLocalGatewayProvider({ baseUrl: 'https://gw.test', apiKey: 'A' });
+  mockFetch(() => jsonRes(413, { error: { code: 'INPUT_TOO_LONG', limitChars: 5123 } }));
+  await assert.rejects(p.generate(localReq), (e) => e.code === 'INPUT_TOO_LONG' && e.limit === 5123 && e.provider === 'local');
+  mockFetch(() => jsonRes(413, { error: { code: 'INPUT_TOO_LONG' } }));
+  await assert.rejects(p.generate(localReq), (e) => e.code === 'INPUT_TOO_LONG' && e.limit === undefined);
+  mockFetch(() => jsonRes(413, { error: { code: 'INPUT_TOO_LONG', limitChars: 'x' } }));
+  await assert.rejects(p.generate(localReq), (e) => e.limit === undefined);
+});

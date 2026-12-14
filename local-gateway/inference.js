@@ -83,4 +83,6 @@ async function callLlama({ task, text, signal, config, fetchImpl = fetch }) {
   };
 }
 
-module.exports = { callLlama, buildRequestBody };
+const { checkContextBudget } = require('./context');
+
+module.exports = { callLlama, buildRequestBody, checkContextBudget };

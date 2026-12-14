@@ -17,4 +17,6 @@ async function checkLlamaReady({ config, fetchImpl = fetch }) {
   }
 }
 
-module.exports = { checkLlamaReady, READY_TIMEOUT_MS };
+const { createContextProbe } = require('./context');
+
+module.exports = { createContextProbe, checkLlamaReady, READY_TIMEOUT_MS };
