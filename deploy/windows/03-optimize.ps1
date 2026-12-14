@@ -26,6 +26,8 @@
 .PARAMETER ModelPath
   Run the same procedure for another GGUF (e.g. a smaller model when tier is NONE). Separate run id (suffixed with the
   model name); never applied automatically.
+.PARAMETER ReportDir
+  Folder for recommended-config.json (default: a NEW <dataDir>\reports\<timestamp>\ folder; never an existing bundle).
 .PARAMETER Apply
   Explicit opt-in for scripted use: write the recommended overrides into local.json (backup first) without asking.
   Without it the question is asked as a restricted prompt that -Yes does not answer.
@@ -40,6 +42,7 @@ param(
   [int]$MaxMinutes = 120,
   [switch]$Resume,
   [string]$ModelPath,
+  [string]$ReportDir,
   [switch]$Apply,
   [switch]$Yes,
   [int]$LoadWaitSec = 600
@@ -107,11 +110,8 @@ try {
   $wd = Get-ServiceProcess -Role watchdog -Config $cfg
   if ($wd) { throw "watchdog is running (PID $($wd.Id)): run deploy\windows\06-stop.ps1 first, then 06-stop.ps1 -Resume after optimizing" }
   if (Test-Path -LiteralPath $ownerFile) {
-    foreach ($role in 'gateway', 'llama') {
-      $sp = Stop-NtisRole -Role $role -Config $cfg
-      if ($sp) { Write-Host "[OK] stopped leftover $role (PID $sp) from an interrupted optimize" }
-    }
-    Remove-Item -LiteralPath $ownerFile -Force -ErrorAction SilentlyContinue
+    if (Test-OptimizeActive -Config $cfg) { throw 'another 03-optimize is running (owner marker alive)' }
+    Stop-OptimizeLeftovers -Config $cfg   # only the PIDs recorded by the dead optimize, CommandLine verified
   } else {
     foreach ($role in 'gateway', 'llama') {
       $sp = Get-ServiceProcess -Role $role -Config $cfg
@@ -137,7 +137,7 @@ try {
 
   $runId = (Get-Date -Format 'yyyyMMdd-HHmmss')
   if ($suffix) { $runId = "$runId-$suffix" }
-  $beginArgs = @('begin', '--state-dir', $StateDir, '--run-id', $runId, '--model-file', $modelFile, '--interval-ms', "$($interval.intervalMs)")
+  $beginArgs = @('begin', '--config', $cfg.ConfigPath, '--model-path', $modelUsed, '--state-dir', $StateDir, '--run-id', $runId, '--interval-ms', "$($interval.intervalMs)")
   if ($suffix) { $beginArgs += @('--suffix', $suffix) }
   if ($Quick) { $beginArgs += '--quick' }
   if ($null -ne $llamaBuild) { $beginArgs += @('--llama-build', "$llamaBuild") }
@@ -148,6 +148,9 @@ try {
   $runId = $run.runId
   $StateFile = $run.file
   $quickRun = [bool]$run.quick
+  if ($Resume -and $run.PSObject.Properties['resumeRejected'] -and $run.resumeRejected) {
+    Write-Host ("[WARN] not resuming run {0}: it was measured with a different {1}. Starting a new run." -f $run.resumeRejected.runId, (@($run.resumeRejected.mismatch) -join ', ')) -ForegroundColor Yellow
+  }
   if ($run.resumed) { Write-Host "[OK] resuming run $runId ($($run.measured) candidate(s) already measured)" }
   else { Write-Host "[OK] new run $runId" }
   Write-Host "     state: $StateFile"
@@ -160,7 +163,7 @@ try {
     $runCfg = Get-NtisConfig -ConfigPath $tmpCfgPath
   }
 
-  Write-Utf8NoBom $ownerFile "$PID $runId"
+  Write-OptimizeMarker -Config $cfg -RunId $runId
   $LlamaHealth = "http://127.0.0.1:$($cfg.servicePorts.llama)/health"
   $GwHealth = "http://127.0.0.1:$($cfg.servicePorts.gateway)/health"
   $truncated = $false
@@ -169,6 +172,7 @@ try {
   function Stop-Candidate {
     [void](Stop-NtisRole -Role gateway -Config $runCfg)
     [void](Stop-NtisRole -Role llama -Config $runCfg)
+    Write-OptimizeMarker -Config $cfg -RunId $runId
     Start-Sleep -Seconds 3   # let the driver release VRAM before the next load
   }
 
@@ -211,15 +215,18 @@ try {
     $sw = [Diagnostics.Stopwatch]::StartNew()
     $p = Start-Process -FilePath $launch.exe -ArgumentList (ConvertTo-ArgString $launch.args) -WindowStyle Hidden -PassThru `
       -RedirectStandardOutput $outLog -RedirectStandardError $errLog
+    $null = $p.Handle   # keep the handle so ExitCode is readable after exit
     Set-Content -Path (Join-Path $RunDir 'llama.pid') -Value $p.Id -Encoding ascii
+    Write-OptimizeMarker -Config $cfg -RunId $runId -LlamaPid $p.Id
 
     $healthy = $false
     $failWhy = $null
+    $hardAbort = $false
     while ($true) {
       if (Test-Url $LlamaHealth) { $healthy = $true; break }
       if ($p.HasExited) { $failWhy = "exited (code $($p.ExitCode)) before /health"; break }
       if ($sw.Elapsed.TotalSeconds -ge $LoadWaitSec) { $failWhy = "/health not ok within ${LoadWaitSec}s"; break }
-      if ($sw.Elapsed.TotalSeconds -ge ($remainHardSec - 30)) { $failWhy = 'hard cap reached while loading'; $script:truncReason = 'hard-cap'; break }
+      if ($sw.Elapsed.TotalSeconds -ge ($remainHardSec - 30)) { $failWhy = 'hard cap reached while loading'; $script:truncReason = 'hard-cap'; $hardAbort = $true; break }
       Start-Sleep -Seconds 2
     }
     $loadMs = [int]$sw.Elapsed.TotalMilliseconds
@@ -227,19 +234,21 @@ try {
     if (-not $healthy) {
       $logFile = Save-LlamaTail $cid
       Stop-Candidate
-      $fail = @{ candidate = $c; loadFailed = $true; failReason = $failWhy; loadMs = $loadMs; diagnosticLog = (Split-Path -Leaf $logFile) } | ConvertTo-Json -Depth 6 -Compress
+      $fail = @{ candidate = $c; loadFailed = $true; aborted = $hardAbort; failReason = $failWhy; loadMs = $loadMs; diagnosticLog = (Split-Path -Leaf $logFile) } | ConvertTo-Json -Depth 6 -Compress
       [void](Invoke-Opt -OptArgs @('record', '--state', $StateFile) -StdIn $fail)
       Write-Host "     [EXCLUDED] load-failed: $failWhy (last lines: $logFile)" -ForegroundColor Yellow
       return (-not $script:truncReason)
     }
 
-    $g2 = Start-NtisGateway -Config $runCfg -LogPrefix 'optimize-gateway'
+    # per-task timeout 240 s so a cold first request is measured instead of failing at the production 30/55 s limits
+    $g2 = Start-NtisGateway -Config $runCfg -LogPrefix 'optimize-gateway' -LlamaArgs @($launch.args) -TaskTimeoutMs 240000
+    Write-OptimizeMarker -Config $cfg -RunId $runId -LlamaPid $p.Id -GatewayPid $g2.Id
     if (-not (Wait-Url $GwHealth 30)) { Stop-Candidate; throw 'Gateway /health not ok (logs\optimize-gateway.err.log)' }
 
     $remainHardSec = [int](($HardMinutes - ((Get-Date) - $started).TotalMinutes) * 60)
     $m = Invoke-Opt -TimeoutSec ([Math]::Max(60, $remainHardSec)) -OptArgs @('measure', '--gateway-port', "$($cfg.servicePorts.gateway)",
       '--secrets-dir', $cfg.secretsDir, '--candidate', $candJson, '--load-ms', "$loadMs", '--pagefile-before', $pfBefore,
-      '--interval-ms', "$($interval.intervalMs)", '--llama-pid', "$($p.Id)")
+      '--interval-ms', "$($interval.intervalMs)", '--llama-pid', "$($p.Id)", '--request-timeout-sec', '300')
     Stop-Candidate
     if ($m.Code -eq 0) {
       $rec = Invoke-Opt -OptArgs @('record', '--state', $StateFile) -StdIn $m.Out
@@ -253,7 +262,7 @@ try {
     # measure killed by the hard cap or crashed
     $why = if ($m.Code -eq -1) { 'hard-cap' } else { 'measure-failed' }
     $fail = @{ candidate = $c; loadFailed = $false; loadMs = $loadMs; evalStatus = $null; evalValid = $false; reviewStatus = $null; reviewValid = $false;
-      aborted = $why; abortDetail = $m.Err } | ConvertTo-Json -Depth 6 -Compress
+      aborted = $true; abortReason = $why; abortDetail = $m.Err } | ConvertTo-Json -Depth 6 -Compress
     [void](Invoke-Opt -OptArgs @('record', '--state', $StateFile) -StdIn $fail)
     Write-Host "     [EXCLUDED] measurement aborted: $why $($m.Err)" -ForegroundColor Yellow
     if ($why -eq 'hard-cap') { $script:truncReason = 'hard-cap' }
@@ -287,10 +296,8 @@ try {
   }
 
   # ---- report + recommendation ----
-  $reportsRoot = Join-Path $cfg.dataDir 'reports'
-  $newest = $null
-  if (Test-Path -LiteralPath $reportsRoot) { $newest = Get-ChildItem -LiteralPath $reportsRoot -Directory -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1 }
-  $reportDir = if ($newest) { $newest.FullName } else { Join-Path $reportsRoot (Get-Date -Format 'yyyyMMdd-HHmmss') }
+  # a NEW folder (or -ReportDir): never drop files into another run's bundle
+  $reportDir = if ($ReportDir) { $ReportDir } else { Join-Path (Join-Path $cfg.dataDir 'reports') (Get-Date -Format 'yyyyMMdd-HHmmss') }
   New-Item -ItemType Directory -Force -Path $reportDir | Out-Null
   $sel = Invoke-Opt -OptArgs @('select', '--state', $StateFile, '--out-dir', $reportDir)
   if ($sel.Code -ne 0) { throw "select failed: $($sel.Err)" }

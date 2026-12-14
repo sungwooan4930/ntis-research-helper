@@ -35,6 +35,15 @@ try {
   $LlamaHealth = "http://127.0.0.1:$($cfg.servicePorts.llama)/health"
   $GwHealth = "http://127.0.0.1:$($cfg.servicePorts.gateway)/health"
 
+  # 03-optimize 진행 중이면 양보(exit 3). 소유 프로세스가 죽었으면 마커에 기록된 llama/gateway만 정리하고 계속.
+  if (Test-Path -LiteralPath (Get-OptimizeMarkerPath $cfg)) {
+    if (Test-OptimizeActive -Config $cfg) {
+      Write-Host '[SKIP] 최적화 진행 중 / optimization in progress (03-optimize): 끝난 뒤 다시 시작하세요' -ForegroundColor Yellow
+      exit 3
+    }
+    Stop-OptimizeLeftovers -Config $cfg
+  }
+
   Initialize-NtisSecrets -Config $cfg
 
   # 동시 실행 방지: 이름 있는 뮤텍스. 다른 05-start가 진행 중이면 MutexWaitSec까지 대기.

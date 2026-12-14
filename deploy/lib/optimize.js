@@ -3,6 +3,8 @@
 // measuring client. 03-optimize.ps1 owns process lifecycle (llama/Gateway start and stop) and calls the
 // subcommands at the bottom (plan | begin | measure | record | truncate | select | apply).
 const fs = require('node:fs');
+const os = require('node:os');
+const crypto = require('node:crypto');
 const path = require('node:path');
 
 // ---- policy constants (spec 5.3 / 5.5 / 5.10) ----
@@ -10,6 +12,7 @@ const LOW_RAM_MIB = 2048;          // available RAM below this counts as a low s
 const LOW_RAM_FRACTION = 0.5;      // excluded when >= 50% of window samples are low
 const PAGEFILE_GROWTH_MAX_MIB = 512;
 const TARGETS = Object.freeze({ evaluationMs: 30000, reviewMs: 45000 }); // plan v1 latency targets
+const SERVICE_TIMEOUT_MS = Object.freeze({ evaluation: 30000, review: 55000 }); // Gateway per-task timeouts in production
 const TIER_CTX = Object.freeze({ '16K': 16384, '8K': 8192 });
 const TIER_RANK = { '16K': 2, '8K': 1 };
 
@@ -61,18 +64,28 @@ function lowRamStats(r) {
 // Exclusion rules (exactly): load failure/OOM, low RAM in >=50% of window samples, pagefile growth > 512 MiB,
 // invalid JSON (evaluation or review). Page-in speed / slow first requests are NOT a reason (Engram lazy mmap).
 // A review/evaluation 413 (Gateway budget) is a context-size finding, not a crash.
+const isTimeout = (status, error) => status === 504 || ((status === null || status === undefined) && /timeout|abort/i.test(String(error || '')));
+
 function classify(r) {
   const reasons = [];
+  if (r.aborted) return { excluded: true, reasons: ['aborted'] }; // interrupted by the run budget: not a result, re-measured on resume
   if (r.loadFailed) return { excluded: true, reasons: ['load-failed'] };
   if (r.crashedDuringMeasure) reasons.push('oom-or-crash');
   const ram = lowRamStats(r);
-  if (ram.count > 0 && ram.low / ram.count >= LOW_RAM_FRACTION) reasons.push('low-ram');
+  // The rule must not fail open: too few RAM samples for the window means the rule could not be evaluated.
+  const expected = Number.isFinite(r.windowMs) ? r.windowMs / 1000 : null;
+  if (ram.count === 0 || (expected !== null && ram.count < expected * 0.5)) reasons.push('memory-unmeasured');
+  else if (ram.low / ram.count >= LOW_RAM_FRACTION) reasons.push('low-ram');
   if (Number.isFinite(r.pagefileGrowthMib) && r.pagefileGrowthMib > PAGEFILE_GROWTH_MAX_MIB) reasons.push('pagefile-growth');
   let invalid = false;
+  let timedOut = false;
   if (r.evalStatus === 413) reasons.push('context-too-small-for-evaluation');
+  else if (isTimeout(r.evalStatus, r.evalError)) timedOut = true;
   else if (r.evalStatus !== 200 || !r.evalValid) invalid = true;
   if (r.reviewStatus === 413) reasons.push('context-too-small-for-review');
+  else if (isTimeout(r.reviewStatus, r.reviewError)) timedOut = true;
   else if (r.reviewStatus !== 200 || !r.reviewValid) invalid = true;
+  if (timedOut) reasons.push('timeout');
   if (invalid) reasons.push('json-invalid');
   if (!Number.isFinite(r.perRequestCtx) && !reasons.length) reasons.push('per-request-ctx-unknown');
   return { excluded: reasons.length > 0, reasons };
@@ -102,8 +115,8 @@ function byRank(a, b) {
 function buildStage2(passed, profile, { quick = false } = {}) {
   if (quick) return [];
   const g = gridOf(profile);
-  const top = passed.filter((r) => passes(r) && tierOf(r)).sort(byRank).slice(0, 2);
-  const seen = new Set(passed.map((r) => r.candidate.id));
+  const top = passed.filter((r) => !r.aborted && passes(r) && tierOf(r)).sort(byRank).slice(0, 2);
+  const seen = new Set(passed.filter((r) => !r.aborted).map((r) => r.candidate.id));
   const out = [];
   const add = (base, change) => {
     const c = makeCandidate(2, { ...base, ...change });
@@ -122,12 +135,15 @@ function unmetTargets(r) {
   const u = [];
   if (!(r.evalMs <= TARGETS.evaluationMs)) u.push('evaluation-latency');
   if (!(r.reviewMs <= TARGETS.reviewMs)) u.push('review-latency');
+  // Production Gateway aborts evaluation at 30 s / review at 55 s (the measurement ran with a longer limit):
+  if (r.evalMs > SERVICE_TIMEOUT_MS.evaluation) u.push('evaluation-exceeds-service-timeout');
+  if (r.reviewMs > SERVICE_TIMEOUT_MS.review) u.push('review-exceeds-service-timeout');
   return u;
 }
 
 // 16K tier first (lowest review latency), else 8K, else NONE. Context outranks latency; unmet targets are reported.
 function selectRecommended(results) {
-  const ok = (results || []).filter(passes).filter((r) => tierOf(r));
+  const ok = (results || []).filter((r) => !r.aborted).filter(passes).filter((r) => tierOf(r));
   for (const tier of ['16K', '8K']) {
     const pool = ok.filter((r) => tierOf(r) === tier).sort(byRank);
     if (pool.length) {
@@ -182,6 +198,16 @@ function updateRun(file, patch) {
 }
 const finishRun = (file, extra = {}) => updateRun(file, { finishedAt: new Date().toISOString(), truncated: false, ...extra });
 
+// Identity of what was measured. A run may only be resumed when all of it matches (same model file, profile, grid, build).
+function gridHash(profile) { return crypto.createHash('sha1').update(JSON.stringify(gridOf(profile))).digest('hex').slice(0, 12); }
+function resumeMismatch(state, ident) {
+  const out = [];
+  for (const k of ['modelFile', 'modelSize', 'profile', 'gridHash', 'llamaBuild']) {
+    if ((state[k] === undefined ? null : state[k]) !== (ident[k] === undefined ? null : ident[k])) out.push(k);
+  }
+  return out;
+}
+
 // Latest unfinished run of the same model family (suffix '' = service model). A truncated run stays unfinished.
 function findUnfinishedRun(dir, suffix = '') {
   let names = [];
@@ -231,8 +257,8 @@ async function fetchPerRequestCtx(port, key) {
   return null;
 }
 
-function summarizeSamples(samples, pagefileBefore) {
-  const ram = samples.map((s) => s.availRamMib).filter(Number.isFinite);
+function summarizeSamples(samples, pagefileBefore, ramSamples) {
+  const ram = (ramSamples || samples.map((s) => s.availRamMib)).filter(Number.isFinite);
   const vram = samples.map((s) => s.vramUsedMib).filter(Number.isFinite);
   const pf = samples.map((s) => s.pagefileUsedMib).filter(Number.isFinite);
   const maxPf = pf.length ? Math.max(...pf) : null;
@@ -263,24 +289,39 @@ async function measure(o) {
   const key = fs.readFileSync(path.join(o.secretsDir, 'gateway-api-key.txt'), 'utf8').trim();
   const fx = loadFixtures(path.resolve(__dirname, '..', '..'));
   const perRequestCtx = await fetchPerRequestCtx(o.gatewayPort, key);
+  // PS spawn: pagefile + VRAM only. Available RAM is read in-process (os.freemem) once per second.
+  const ramSamples = [];
+  const tick = () => ramSamples.push(Math.round(os.freemem() / 1048576));
+  tick();
+  const ramTimer = setInterval(tick, 1000);
   const sampler = startSampler(o.intervalMs);
-  let ev; let rv;
+  const w0 = Date.now();
+  let ev; let rv; let warm; let win;
   try {
+    // Unmeasured warm-up evaluation (page-ins of a cold lazy-mmap model) inside the sampling window.
+    warm = await gatewayCall(o.gatewayPort, key, 'evaluation', fx[2 % fx.length], o.requestTimeoutMs);
     ev = await gatewayCall(o.gatewayPort, key, 'evaluation', fx[0], o.requestTimeoutMs);
     rv = await gatewayCall(o.gatewayPort, key, 'review', fx[1], o.requestTimeoutMs);
-  } finally { var win = await sampler.stop(); } // eslint-disable-line no-var
+  } finally {
+    clearInterval(ramTimer);
+    win = await sampler.stop();
+  }
+  tick();
+  const windowMs = Date.now() - w0;
   const crashed = Number.isInteger(o.llamaPid) ? !alive(o.llamaPid) : false;
   return {
     candidate: o.candidate,
     perRequestCtx,
     loadFailed: false,
     loadMs: o.loadMs,
-    evalStatus: ev.status, evalValid: ev.valid, evalMs: ev.totalMs, evalFirstTokenMs: ev.firstTokenMs,
-    reviewStatus: rv.status, reviewValid: rv.valid, reviewMs: rv.totalMs, reviewFirstTokenMs: rv.firstTokenMs,
+    warmupStatus: warm.status,
+    evalStatus: ev.status, evalValid: ev.valid, evalMs: ev.totalMs, evalError: ev.error || null, evalFirstTokenMs: ev.firstTokenMs,
+    reviewStatus: rv.status, reviewValid: rv.valid, reviewMs: rv.totalMs, reviewError: rv.error || null, reviewFirstTokenMs: rv.firstTokenMs,
+    windowMs,
     crashedDuringMeasure: crashed,
     samplerIntervalMs: win.intervalMs,
     samplerErrors: win.errors,
-    ...summarizeSamples(win.samples, o.pagefileBefore),
+    ...summarizeSamples(win.samples, o.pagefileBefore, ramSamples),
   };
 }
 
@@ -296,6 +337,7 @@ function buildRecommendation(state, rec) {
     llamaBuild: nullable(state.llamaBuild),
     modelFile: state.modelFile,
     truncated: !!state.truncated,
+    notMeasured: ['keyword-latency', 'commit-charge'],
   };
 }
 
@@ -332,24 +374,33 @@ async function cli(argv) {
       const stage = int(f.stage);
       const all = stage === 1
         ? buildStage1(profile, { quick: !!f.quick })
-        : buildStage2(st.results.filter((r) => r.candidate.stage === 1), profile, { quick: !!f.quick });
-      const done = new Set(st.results.map((r) => r.candidate.id));
+        : buildStage2(st.results.filter((r) => r.candidate.stage === 1 && !r.aborted), profile, { quick: !!f.quick });
+      const done = new Set(st.results.filter((r) => !r.aborted).map((r) => r.candidate.id));
       return out({ candidates: all.filter((c) => !done.has(c.id)), total: all.length });
     }
-    case 'begin': { // --state-dir D --run-id R --model-file N [--suffix S] [--quick] [--llama-build B] [--resume]
+    case 'begin': { // --config C --model-path M --state-dir D --run-id R [--suffix S] [--quick] [--llama-build B] [--resume]
       const suffix = typeof f.suffix === 'string' ? f.suffix : '';
+      const cfg = loadLocalConfig(f.config);
+      const ident = {
+        modelFile: path.basename(f['model-path']), modelSize: fs.statSync(f['model-path']).size,
+        profile: cfg.profile, gridHash: gridHash(loadProfile(cfg.profile)), llamaBuild: int(f['llama-build']) ?? null,
+      };
+      let rejected = null;
       if (f.resume) {
         const ex = findUnfinishedRun(f['state-dir'], suffix);
         if (ex) {
-          updateRun(ex.file, { truncated: false });
-          return out({ runId: ex.runId, file: ex.file, resumed: true, measured: ex.results.length, quick: !!ex.quick });
+          const why = resumeMismatch(ex, ident);
+          if (!why.length) {
+            updateRun(ex.file, { truncated: false });
+            return out({ runId: ex.runId, file: ex.file, resumed: true, measured: ex.results.filter((r) => !r.aborted).length, quick: !!ex.quick });
+          }
+          rejected = { runId: ex.runId, mismatch: why };
         }
       }
       const { file } = createRun(f['state-dir'], {
-        runId: f['run-id'], suffix, modelFile: f['model-file'], quick: !!f.quick,
-        llamaBuild: int(f['llama-build']) ?? null, samplerIntervalMs: int(f['interval-ms']) || null,
+        runId: f['run-id'], suffix, quick: !!f.quick, ...ident, samplerIntervalMs: int(f['interval-ms']) || null,
       });
-      return out({ runId: f['run-id'], file, resumed: false, measured: 0, quick: !!f.quick });
+      return out({ runId: f['run-id'], file, resumed: false, measured: 0, quick: !!f.quick, resumeRejected: rejected });
     }
     case 'interval': { // measure sampler spawn cost -> {intervalMs, spawnCostMs}
       const { chooseInterval } = require('./mem-sampler');
@@ -402,7 +453,7 @@ module.exports = {
   LOW_RAM_MIB, LOW_RAM_FRACTION, PAGEFILE_GROWTH_MAX_MIB, TARGETS,
   candidateId, buildStage1, buildStage2, classify, tierOf, selectRecommended, candidateOverride, unmetTargets,
   createRun, appendResult, updateRun, finishRun, findUnfinishedRun, writeJsonAtomic, readState,
-  summarizeSamples, buildRecommendation, applyOverridesText, measure,
+  gridHash, resumeMismatch, summarizeSamples, buildRecommendation, applyOverridesText, measure,
 };
 
 if (require.main === module) {

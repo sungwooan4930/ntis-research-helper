@@ -67,6 +67,8 @@ function loadGatewayConfig(env = {}) {
     gatewayApiKey: str(env.GATEWAY_API_KEY),
     maxConcurrent: posInt(env.MAX_CONCURRENT_REQUESTS, 2),
     kvUnified: str(env.LLAMA_KV_UNIFIED).toLowerCase() !== 'false', // 기본 true(보수적): 리터럴 false만 해제
+    // Gateway-only override of the per-task llama timeout (03-optimize measures cold requests). null = per-task defaults.
+    taskTimeoutMs: posInt(env.GATEWAY_TASK_TIMEOUT_MS, null),
     maxQueue: posInt(env.MAX_QUEUE_SIZE, 4),
     maxQueueWaitMs: posInt(env.MAX_QUEUE_WAIT_MS, 10000),
     maxInputChars,

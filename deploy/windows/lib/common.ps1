@@ -79,6 +79,33 @@ function Write-NtisLog {
   Write-Host $line
 }
 
+# One PID verified against the role's expected image / CommandLine. Returns the Process or $null. Never looks anything up by name.
+function Get-VerifiedProcess {
+  param([Parameter(Mandatory)][ValidateSet('llama', 'gateway', 'watchdog')][string]$Role, [Parameter(Mandatory)][int]$Id, [Parameter(Mandatory)]$Config)
+  if ($Id -le 0) { return $null }
+  $cim = Get-CimInstance Win32_Process -Filter "ProcessId=$Id" -ErrorAction SilentlyContinue
+  if (-not $cim) { return $null }
+  $okProc = $false
+  if ($Role -eq 'llama') {
+    $okProc = ($cim.Name -eq 'llama-server.exe') -and ($cim.CommandLine -match '--api-key-file') -and
+      ($cim.CommandLine -match ('--port\s+' + [int]$Config.servicePorts.llama + '(\s|$)'))
+    if ($okProc -and $cim.ExecutablePath) {
+      $okProc = [string]::Equals($cim.ExecutablePath, $Config.llamaServerPath, [StringComparison]::OrdinalIgnoreCase)
+    }
+  } elseif ($Role -eq 'watchdog') {
+    # watchdog.ps1 started by 05-start with this same config path (a watchdog of another config is not ours to stop)
+    $full = $Config.ConfigPath
+    try { $full = [System.IO.Path]::GetFullPath($Config.ConfigPath) } catch { }
+    $okProc = ($cim.Name -eq 'powershell.exe') -and ($cim.CommandLine -match 'watchdog\.ps1') -and
+      ($cim.CommandLine.IndexOf($Config.ConfigPath, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or
+       $cim.CommandLine.IndexOf($full, [StringComparison]::OrdinalIgnoreCase) -ge 0)
+  } else {
+    $okProc = ($cim.Name -eq 'node.exe') -and ($cim.CommandLine -match 'local-gateway[\\/]server\.js')
+  }
+  if ($okProc) { return (Get-Process -Id $Id -ErrorAction SilentlyContinue) }
+  return $null
+}
+
 # PID 파일 + CommandLine 검증. 이름으로 찾지 않는다. 검증 실패(stale/PID 재사용)면 PID 파일을 지우고 $null.
 function Get-ServiceProcess {
   param([Parameter(Mandatory)][ValidateSet('llama', 'gateway', 'watchdog')][string]$Role, [Parameter(Mandatory)]$Config)
@@ -87,31 +114,56 @@ function Get-ServiceProcess {
   $raw = Get-Content $pidFile -ErrorAction SilentlyContinue | Select-Object -First 1
   $id = 0
   $proc = $null
-  if ([int]::TryParse("$raw".Trim(), [ref]$id) -and $id -gt 0) {
-    $cim = Get-CimInstance Win32_Process -Filter "ProcessId=$id" -ErrorAction SilentlyContinue
-    if ($cim) {
-      $okProc = $false
-      if ($Role -eq 'llama') {
-        $okProc = ($cim.Name -eq 'llama-server.exe') -and ($cim.CommandLine -match '--api-key-file') -and
-          ($cim.CommandLine -match ('--port\s+' + [int]$Config.servicePorts.llama + '(\s|$)'))
-        if ($okProc -and $cim.ExecutablePath) {
-          $okProc = [string]::Equals($cim.ExecutablePath, $Config.llamaServerPath, [StringComparison]::OrdinalIgnoreCase)
-        }
-      } elseif ($Role -eq 'watchdog') {
-        # watchdog.ps1 started by 05-start with this same config path (a watchdog of another config is not ours to stop)
-        $full = $Config.ConfigPath
-        try { $full = [System.IO.Path]::GetFullPath($Config.ConfigPath) } catch { }
-        $okProc = ($cim.Name -eq 'powershell.exe') -and ($cim.CommandLine -match 'watchdog\.ps1') -and
-          ($cim.CommandLine.IndexOf($Config.ConfigPath, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or
-           $cim.CommandLine.IndexOf($full, [StringComparison]::OrdinalIgnoreCase) -ge 0)
-      } else {
-        $okProc = ($cim.Name -eq 'node.exe') -and ($cim.CommandLine -match 'local-gateway[\\/]server\.js')
-      }
-      if ($okProc) { $proc = Get-Process -Id $id -ErrorAction SilentlyContinue }
-    }
-  }
+  if ([int]::TryParse("$raw".Trim(), [ref]$id) -and $id -gt 0) { $proc = Get-VerifiedProcess -Role $Role -Id $id -Config $Config }
   if (-not $proc) { Remove-Item $pidFile -Force -ErrorAction SilentlyContinue }
   return $proc
+}
+
+# ---- optimize marker: run\optimize.owner = JSON {ownerPid, runId, llamaPid, gatewayPid} ----
+function Get-OptimizeMarkerPath($Config) { return (Join-Path (Get-RunDir $Config) 'optimize.owner') }
+function Read-OptimizeMarker {
+  param([Parameter(Mandatory)]$Config)
+  $f = Get-OptimizeMarkerPath $Config
+  if (-not (Test-Path -LiteralPath $f)) { return $null }
+  try { return ((Get-Content -Raw -LiteralPath $f) -replace '^\s*\uFEFF', '' | ConvertFrom-Json) } catch { return [pscustomobject]@{ ownerPid = 0; runId = $null; llamaPid = 0; gatewayPid = 0 } }
+}
+function Write-OptimizeMarker {
+  param([Parameter(Mandatory)]$Config, [string]$RunId, [int]$LlamaPid = 0, [int]$GatewayPid = 0)
+  $o = [ordered]@{ ownerPid = $PID; runId = $RunId; llamaPid = $LlamaPid; gatewayPid = $GatewayPid }
+  Write-Utf8NoBom (Get-OptimizeMarkerPath $Config) ($o | ConvertTo-Json -Compress)
+}
+# True while the optimize PowerShell process that wrote the marker is alive.
+function Test-OptimizeActive {
+  param([Parameter(Mandatory)]$Config)
+  $m = Read-OptimizeMarker -Config $Config
+  if (-not $m) { return $false }
+  $id = 0
+  if (-not [int]::TryParse("$($m.ownerPid)", [ref]$id) -or $id -le 0) { return $false }
+  $c = Get-CimInstance Win32_Process -Filter "ProcessId=$id" -ErrorAction SilentlyContinue
+  return [bool]($c -and $c.CommandLine -match '03-optimize\.ps1')
+}
+# Stop ONLY the llama / gateway PIDs recorded in the marker (CommandLine verified), then remove the marker.
+function Stop-OptimizeLeftovers {
+  param([Parameter(Mandatory)]$Config)
+  $m = Read-OptimizeMarker -Config $Config
+  if (-not $m) { return }
+  foreach ($pair in @(@('gateway', $m.gatewayPid), @('llama', $m.llamaPid))) {
+    $role = $pair[0]
+    $id = 0
+    if (-not [int]::TryParse("$($pair[1])", [ref]$id) -or $id -le 0) { continue }
+    $p = Get-VerifiedProcess -Role $role -Id $id -Config $Config
+    if ($p) {
+      Stop-Process -Id $id -Force -ErrorAction SilentlyContinue
+      try { $p.WaitForExit(15000) | Out-Null } catch { }
+      Write-Host "[OK] stopped leftover $role (PID $id) from an interrupted optimize"
+    }
+    $pf = Join-Path (Get-RunDir $Config) "$role.pid"
+    if (Test-Path -LiteralPath $pf) {
+      $cur = "$(Get-Content $pf -ErrorAction SilentlyContinue | Select-Object -First 1)".Trim()
+      if ($cur -eq "$id") { Remove-Item $pf -Force -ErrorAction SilentlyContinue }
+    }
+  }
+  Remove-Item -LiteralPath (Get-OptimizeMarkerPath $Config) -Force -ErrorAction SilentlyContinue
 }
 
 # Stop one role by PID file + CommandLine verification (never by name). Returns the stopped PID or $null.
@@ -132,7 +184,7 @@ function Stop-NtisRole {
 # The variables are set only for the duration of Start-Process; prior PORT / LLAMA_BASE_URL values are restored,
 # the two key variables are removed. Writes <role>.pid; the caller waits for /health.
 function Start-NtisGateway {
-  param([Parameter(Mandatory)]$Config, [string]$LogPrefix = 'gateway')
+  param([Parameter(Mandatory)]$Config, [string]$LogPrefix = 'gateway', [string[]]$LlamaArgs, [int]$TaskTimeoutMs = 0)
   $RunDir = Get-RunDir $Config
   $LogDir = Get-LogDir $Config
   New-Item -ItemType Directory -Force -Path $RunDir, $LogDir | Out-Null
@@ -140,11 +192,18 @@ function Start-NtisGateway {
   Initialize-NtisSecrets -Config $Config | Out-Null
   $prevPort = [Environment]::GetEnvironmentVariable('PORT', 'Process')
   $prevBase = [Environment]::GetEnvironmentVariable('LLAMA_BASE_URL', 'Process')
+  $prevKv = [Environment]::GetEnvironmentVariable('LLAMA_KV_UNIFIED', 'Process')
+  $prevTo = [Environment]::GetEnvironmentVariable('GATEWAY_TASK_TIMEOUT_MS', 'Process')
+  # Explicit -np (without --kv-unified) gives llama per-slot KV: the Gateway must not divide /props n_ctx again.
+  if (-not $PSBoundParameters.ContainsKey('LlamaArgs')) { $LlamaArgs = @((Get-LlamaLaunch -Config $Config).args) }
+  $kvSplit = (@($LlamaArgs) -contains '-np') -and -not (@($LlamaArgs) -contains '--kv-unified')
   try {
     $env:LLAMA_API_KEY = (Get-Content -Raw (Join-Path $Config.secretsDir 'llama-api-key.txt')).Trim()
     $env:GATEWAY_API_KEY = (Get-Content -Raw (Join-Path $Config.secretsDir 'gateway-api-key.txt')).Trim()
     $env:LLAMA_BASE_URL = 'http://127.0.0.1:{0}/v1' -f [int]$Config.servicePorts.llama
     $env:PORT = [string][int]$Config.servicePorts.gateway
+    if ($kvSplit) { $env:LLAMA_KV_UNIFIED = 'false' } else { Remove-Item Env:LLAMA_KV_UNIFIED -ErrorAction SilentlyContinue }
+    if ($TaskTimeoutMs -gt 0) { $env:GATEWAY_TASK_TIMEOUT_MS = [string]$TaskTimeoutMs } else { Remove-Item Env:GATEWAY_TASK_TIMEOUT_MS -ErrorAction SilentlyContinue }
     $g = Start-Process -FilePath $node -ArgumentList @('local-gateway/server.js') -WorkingDirectory (Get-RepoRoot) `
       -WindowStyle Hidden -PassThru `
       -RedirectStandardOutput (Join-Path $LogDir "$LogPrefix.out.log") `
@@ -153,6 +212,8 @@ function Start-NtisGateway {
     foreach ($n in 'LLAMA_API_KEY', 'GATEWAY_API_KEY') { Remove-Item "Env:$n" -ErrorAction SilentlyContinue }
     if ($null -ne $prevPort) { $env:PORT = $prevPort } else { Remove-Item Env:PORT -ErrorAction SilentlyContinue }
     if ($null -ne $prevBase) { $env:LLAMA_BASE_URL = $prevBase } else { Remove-Item Env:LLAMA_BASE_URL -ErrorAction SilentlyContinue }
+    if ($null -ne $prevKv) { $env:LLAMA_KV_UNIFIED = $prevKv } else { Remove-Item Env:LLAMA_KV_UNIFIED -ErrorAction SilentlyContinue }
+    if ($null -ne $prevTo) { $env:GATEWAY_TASK_TIMEOUT_MS = $prevTo } else { Remove-Item Env:GATEWAY_TASK_TIMEOUT_MS -ErrorAction SilentlyContinue }
   }
   Set-Content -Path (Join-Path $RunDir 'gateway.pid') -Value $g.Id -Encoding ascii
   return $g

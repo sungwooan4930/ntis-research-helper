@@ -616,6 +616,16 @@ test('gateway: unified KV, n_ctx 16384, 2 slots, maxConcurrent 2 → 8192 per re
   assert.strictEqual(await nCtxFor({ props: poolProps(16384, 2), env: { MAX_CONCURRENT_REQUESTS: '2' } }), 8192);
 });
 
+test('gateway: non-unified KV, per-slot n_ctx 16384, total_slots 2 → budget 16384', async () => {
+  assert.strictEqual(await nCtxFor({ props: poolProps(16384, 2), env: { LLAMA_KV_UNIFIED: 'false', MAX_CONCURRENT_REQUESTS: '2' } }), 16384);
+});
+
+test('gateway config: GATEWAY_TASK_TIMEOUT_MS unset keeps per-task timeouts; valid value overrides', () => {
+  assert.strictEqual(loadGatewayConfig({}).taskTimeoutMs, null);
+  assert.strictEqual(loadGatewayConfig({ GATEWAY_TASK_TIMEOUT_MS: '240000' }).taskTimeoutMs, 240000);
+  assert.strictEqual(loadGatewayConfig({ GATEWAY_TASK_TIMEOUT_MS: 'x' }).taskTimeoutMs, null);
+});
+
 test('gateway: LLAMA_KV_UNIFIED=false → no division (16384)', async () => {
   assert.strictEqual(await nCtxFor({ props: poolProps(16384, 2), env: { LLAMA_KV_UNIFIED: 'false' } }), 16384);
 });

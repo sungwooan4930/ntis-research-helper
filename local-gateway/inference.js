@@ -28,7 +28,7 @@ const finiteOrUndef = (v) => (Number.isFinite(v) ? v : undefined);
 
 async function callLlama({ task, text, signal, config, fetchImpl = fetch }) {
   const spec = TASKS[task];
-  const timeoutSignal = AbortSignal.timeout(spec.timeouts.local);
+  const timeoutSignal = AbortSignal.timeout(config.taskTimeoutMs || spec.timeouts.local);
   const combined = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
 
   // 호출자 abort(클라이언트 연결 종료) → CANCELLED(응답 미작성), 타임아웃 → TIMEOUT, 그 외 → UNAVAILABLE
