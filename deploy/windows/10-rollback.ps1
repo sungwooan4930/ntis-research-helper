@@ -74,6 +74,13 @@ if (-not $Auto) {
   if (-not (Confirm-Ntis -Question $q -Kind restricted -AllowDownload:$AllowDownload)) { Write-Host '[SKIP] declined, nothing changed'; exit 2 }
 }
 
+# what runs right now (a manual rollback restores this too, not only what ran before the update)
+$runningNow = [ordered]@{
+  llama    = [bool](Get-ServiceProcess -Role llama -Config $cfg)
+  gateway  = [bool](Get-ServiceProcess -Role gateway -Config $cfg)
+  watchdog = [bool](Get-ServiceProcess -Role watchdog -Config $cfg)
+}
+
 try {
   # 1) stop (watchdog first so it cannot restart what we stop)
   foreach ($role in 'watchdog', 'gateway', 'llama') {
@@ -145,16 +152,17 @@ try {
 
   # 5) start again what was running (with the restored, old scripts)
   $wr = $rec.wasRunning
-  $any = ($wr.llama -or $wr.gateway -or $wr.watchdog)
-  if ($any -and -not $rec.maintenanceFlagExisted) {
+  $wantWatchdog = [bool]($wr.watchdog -or $runningNow.watchdog)
+  $any = ($wr.llama -or $wr.gateway -or $wr.watchdog -or $runningNow.llama -or $runningNow.gateway -or $runningNow.watchdog)
+  if ($any -and -not $rec.maintenanceFlagExisted -and -not (Test-Path -LiteralPath (Get-MaintenanceFlag $cfg))) {
     $sa = @('-ConfigPath', $ConfigPath)
-    if (-not $wr.watchdog) { $sa += '-NoWatchdog' }
+    if (-not $wantWatchdog) { $sa += '-NoWatchdog' }
     Write-Host '[..] starting services again (05-start)'
     $sc = Invoke-NtisChildScript -Script (Join-Path $Repo 'deploy\windows\05-start.ps1') -ScriptArgs $sa -TimeoutSec 600
     if ($sc -eq 3) { Write-Host '[WARN] GPU is in use by another program: the service stays stopped.' -ForegroundColor Yellow }
     elseif ($sc -ne 0) { throw "05-start failed (exit $sc)" }
   } else {
-    Write-Host '[SKIP] services were not running before the update: not starting them'
+    Write-Host '[SKIP] services were not running (before the update or now): not starting them'
   }
 
   Set-RecField 'status' 'rolledback'
