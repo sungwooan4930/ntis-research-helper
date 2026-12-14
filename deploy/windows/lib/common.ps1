@@ -200,3 +200,72 @@ function Initialize-NtisSecrets {
     Write-Host '[OK] local-gateway/.env 생성 / created'
   }
 }
+
+# ---- interactive helpers (used by 01-install / 02-configure) ----
+
+# Y/N prompt, default N. Kind 'safe': -Yes auto-accepts. Kind 'restricted' (downloads, installs, admin):
+# -Yes never accepts; only -AllowDownload (TEST ONLY) auto-accepts, otherwise the user must type Y.
+# Non-interactive input (EOF / empty) counts as N.
+function Confirm-Ntis {
+  param(
+    [Parameter(Mandatory)][string]$Question,
+    [ValidateSet('safe', 'restricted')][string]$Kind = 'safe',
+    [switch]$Yes,
+    [switch]$AllowDownload
+  )
+  if ($Kind -eq 'safe' -and $Yes) { Write-Host "$Question [auto: Y]"; return $true }
+  if ($Kind -eq 'restricted' -and $AllowDownload) { Write-Host "$Question [auto: Y (-AllowDownload, test only)]"; return $true }
+  $ans = $null
+  try { $ans = Read-Host "$Question [y/N]" } catch { $ans = $null }
+  return (("$ans").Trim() -match '^(y|yes)$')
+}
+
+# Number prompt (1..Max). -Preset (>0) skips the prompt. -Default used on empty input / non-interactive.
+function Read-NtisChoice {
+  param([Parameter(Mandatory)][string]$Question, [Parameter(Mandatory)][int]$Max, [int]$Preset = 0, [int]$Default = 1, [switch]$Yes)
+  if ($Preset -gt 0) {
+    if ($Preset -gt $Max) { throw "choice $Preset out of range 1..$Max" }
+    return $Preset
+  }
+  if ($Yes) { return $Default }
+  $ans = $null
+  try { $ans = Read-Host "$Question [1-$Max, default $Default]" } catch { $ans = $null }
+  $n = 0
+  if ([int]::TryParse(("$ans").Trim(), [ref]$n) -and $n -ge 1 -and $n -le $Max) { return $n }
+  return $Default
+}
+
+# Run an exe (or .cmd/.bat) with a timeout, capturing stdout+stderr. Returns @{ ok; exitCode; text; reason }.
+function Invoke-ExeCapture {
+  param([Parameter(Mandatory)][string]$File, [string]$ArgString = '', [int]$TimeoutSec = 20)
+  $r = @{ ok = $false; exitCode = $null; text = $null; reason = $null }
+  try {
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $File
+    $psi.Arguments = $ArgString
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $p = [System.Diagnostics.Process]::Start($psi)
+    $o = $p.StandardOutput.ReadToEndAsync()
+    $e = $p.StandardError.ReadToEndAsync()
+    if (-not $p.WaitForExit($TimeoutSec * 1000)) {
+      try { $p.Kill() } catch { }
+      $r.reason = "timeout after ${TimeoutSec}s"
+      return $r
+    }
+    $p.WaitForExit()
+    $r.exitCode = $p.ExitCode
+    $r.text = (($o.Result + "`n" + $e.Result)).Trim()
+    $r.ok = $true
+  } catch { $r.reason = $_.Exception.Message }
+  return $r
+}
+
+# Pick up PATH changes made by winget installers in this session.
+function Update-SessionPath {
+  $m = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+  $u = [Environment]::GetEnvironmentVariable('Path', 'User')
+  $env:Path = (@($m, $u) | Where-Object { $_ }) -join ';'
+}

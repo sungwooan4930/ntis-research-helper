@@ -5,6 +5,7 @@ const { DEFAULT_CONFIG_PATH, ConfigError, loadLocalConfig, resolveConfig, checkO
 const { buildLlamaArgs } = require('./lib/llama-args');
 const { decideGpu } = require('./lib/gpu-guard');
 const { sha256File, checkServiceLoras } = require('./lib/lora-policy');
+const { MIN_BUILD, missingFlags, parseBuild, pickCudaAsset } = require('./lib/llama-capabilities');
 
 // Command dispatcher: each command is (ctx) => exit code. ctx = { args, flags, configPath, out, err }.
 // Later tasks register more commands here (e.g. llama-args with --override '<json>').
@@ -39,6 +40,26 @@ const COMMANDS = {
     const result = { exe: resolved.llamaServerPath, args };
     ctx.out(ctx.flags.json ? JSON.stringify(result, null, 2) : JSON.stringify(result));
     return 0;
+  },
+  // llama-check: stdin JSON {help, version, driverCuda?} -> {ok, build, minBuild, missing, cudaAsset}. Exit 0 ok, 5 unsupported.
+  'llama-check'(ctx) {
+    let input;
+    try {
+      input = JSON.parse(require('node:fs').readFileSync(0, 'utf8').replace(/^\uFEFF/, ''));
+    } catch (e) {
+      throw new ConfigError('USAGE', `llama-check stdin is not valid JSON: ${e.message}`);
+    }
+    const build = parseBuild(input.version);
+    const missing = missingFlags(input.help);
+    const r = {
+      ok: missing.length === 0 && build !== null && build >= MIN_BUILD,
+      build,
+      minBuild: MIN_BUILD,
+      missing,
+      cudaAsset: pickCudaAsset(input.driverCuda),
+    };
+    ctx.out(JSON.stringify(r));
+    return r.ok ? 0 : 5;
   },
   // gpu-check: stdin JSON {processes, servicePids, freeVramMib, minFreeVramMib} -> decision. Exit 0 ok, 4 refused.
   'gpu-check'(ctx) {
