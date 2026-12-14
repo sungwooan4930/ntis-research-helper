@@ -206,3 +206,46 @@ test('makeReport: stages only redacted json/md, never raw diagnostics, logs or k
   assert.ok(!fs.existsSync(stage2) || fs.readdirSync(stage2).length === 0);
   fs.rmSync(data, { recursive: true, force: true });
 });
+
+test('scanForSecrets: system profile names are anchored (Public Smith / Default Smith are people)', () => {
+  const kinds = (t) => scanForSecrets(t, {}).map((f) => f.kind);
+  assert.deepStrictEqual(kinds('C:\\Users\\Public Smith\\x'), ['home-path']);
+  assert.deepStrictEqual(kinds('C:\\Users\\Default Smith\\x'), ['home-path']);
+  assert.deepStrictEqual(kinds('C:\\Users\\All Usersx\\x'), ['home-path']);
+  assert.deepStrictEqual(kinds('C:\\Users\\All Users\\x C:\\Users\\Default User\\y'), []);
+  assert.deepStrictEqual(kinds('{"p":"C:\\\\Users\\\\Public"} C:\\Users\\Default'), []);
+  assert.deepStrictEqual(kinds('C:\\Users\\Public'), []);
+});
+
+test('makeReport: free-text keys dropped and long strings truncated in redacted copies', () => {
+  const data = tmp();
+  const rd = path.join(data, 'reports', '20260101-000001');
+  fs.mkdirSync(rd, { recursive: true });
+  const long = 'x y '.repeat(250);
+  w(path.join(rd, 'test-results.json'), { ...tests, promptText: 'FIXTURE-PROMPT', responseText: 'FIXTURE-RESPONSE', nested: { messages: ['m'], note: long, short: 'ok' } });
+  const cfg = path.join(data, 'local.json');
+  w(cfg, { version: 1, dataDir: data, profile: 'lab-rtx3060-12g', llamaServerPath: 'C:\\x\\llama-server.exe', modelPath: 'C:\\x\\m.gguf', servicePorts: { llama: 9931, gateway: 8090 } });
+  const stage = path.join(data, 'stage');
+  const r = makeReport({ configPath: cfg, reportDir: rd, stageDir: stage, home });
+  assert.strictEqual(r.ok, true, JSON.stringify(r));
+  const txt = fs.readFileSync(path.join(stage, 'test-results.redacted.json'), 'utf8');
+  assert.ok(!/FIXTURE-PROMPT|FIXTURE-RESPONSE/.test(txt));
+  const o = JSON.parse(txt);
+  assert.strictEqual(o.promptText, undefined);
+  assert.strictEqual(o.nested.messages, undefined);
+  assert.strictEqual(o.nested.note, `[truncated ${long.length} chars]`);
+  assert.strictEqual(o.nested.short, 'ok');
+  fs.rmSync(data, { recursive: true, force: true });
+});
+
+test('report: no lab number in the LoRA warning; guidance names setup.cmd -From 02; quality without quick flag says 미실행', () => {
+  const md = build({ serviceLoras: [] });
+  assert.ok(!/12건 중 4건/.test(md));
+  assert.match(md, /setup\.cmd -From 02/);
+  assert.match(md, /USB/);
+  const q = build({ tests: { ...tests, quality: { ...tests.quality, quick: undefined, cases: undefined } } });
+  assert.ok(!/미실행건/.test(q));
+  assert.match(q, /실행 구분\(빠른\/전체\): 미실행/);
+  const b = build({ benchmark: { ...benchmark, criteria: { levelsCompleted: true } } });
+  assert.match(b, /JSON 성공률 미실행/);
+});

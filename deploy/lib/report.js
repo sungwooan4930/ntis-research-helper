@@ -47,15 +47,15 @@ function loraStatus(entries) {
   return { count: configured.length, configured, koreanConfigured: configured.some((c) => c.koreanMatch) };
 }
 
-const LORA_WARNING = `서비스 LoRA가 없거나 한국어 LoRA가 아니면 Qwen4가 한국어 응답에 한자를 섞을 수 있습니다(연구실 빠른 실행에서 12건 중 4건에서 관측). START-HERE의 "${KOREAN_SEC}" 절을 보고 LoRA를 준비한 뒤 02-configure를 다시 실행하세요. 07-test의 품질 점검(한자 0건 기준)은 LoRA가 없으면 실패할 가능성이 높습니다.`;
+const LORA_WARNING = `서비스 LoRA가 없거나 한국어 LoRA가 아니면 Qwen4가 한국어 응답에 한자를 섞을 수 있습니다(연구실에서 LoRA 없이 실행했을 때 한자 혼입이 관측되었습니다). 연구실 PC의 한국어 LoRA 파일을 USB로 이 PC의 폴더에 복사하세요. 정확한 순서는 START-HERE.md의 "${KOREAN_SEC}" 절에 있습니다. 그 뒤 "setup.cmd -From 02"를 실행하고 해당 LoRA를 선택하세요. LoRA가 없으면 07-test의 품질 점검(한자 0건 기준)은 실패할 가능성이 높습니다.`;
 
 const SETUP_TEXT = {
   'lora-missing': `[주의] 한국어 LoRA가 설정되지 않았습니다. ${LORA_WARNING}`,
   'next-steps': [
     '다음 단계 (안내만 하며 자동 실행하지 않습니다):',
     '  1. 연구실로 가져가기: 위에 표시된 bundle.zip 파일을 연구실 Claude에게 전달하세요 (키와 전체 경로는 들어 있지 않습니다).',
-    '  2. 자동 시작: 부팅 때 서비스가 뜨게 하려면 09 단계(자동 실행 등록)를 실행하세요.',
-    '  3. 외부 접속(터널): 연구실에서 승인이 난 뒤에만 enable-tunnel을 실행하세요.',
+    '  2. 자동 시작: 부팅 때 서비스가 뜨게 하려면 deploy\\windows\\09-autostart.ps1을 실행하세요.',
+    '  3. 외부 접속(터널): 연구실에서 승인이 난 뒤에만 deploy\\windows\\enable-tunnel.ps1을 실행하세요.',
   ].join('\n'),
 };
 
@@ -143,7 +143,7 @@ function recommendSection(R) {
   } else {
     const nm = new Set(arr(r.notMeasured));
     if (r.tier === 'NONE') {
-      L.push('> **서비스 가능한 설정 없음** — 제외 규칙을 통과한 후보가 하나도 없습니다. 더 작은 모델(03-optimize -ModelPath)을 시도해야 합니다.', '');
+      L.push('> **서비스 가능한 설정 없음** — 제외 규칙을 통과한 후보가 하나도 없습니다. 더 작은 모델로 "setup.cmd -From 03"(또는 03-optimize -ModelPath)을 다시 시도해야 합니다.', '');
     } else if (r.tier === '8K') {
       L.push('> 16K 미달: 요청당 컨텍스트가 8K 수준입니다. Gateway가 유효 입력 한도를 낮춥니다.', '');
     }
@@ -193,7 +193,7 @@ function perfSection(R) {
   L.push('PP/TG는 tokens/s. direct = llama-server 직접, gateway = Local Gateway 경유 (gateway는 PP/TG가 없을 수 있음 → 미측정).', '');
   L.push(lv.length ? table(['구분', '과제', '동시', '요청', 'p50', 'p95', 'PP', 'TG', '합산 tok/s', 'JSON 성공률'], lv.map(perfRow)) : `- 레벨 결과: ${NOT_RUN}`);
   const crit = b.criteria;
-  L.push('', `- 통과 여부: ${b.passed === true ? '통과' : b.passed === false ? '미통과' : NOT_RUN}${isObj(crit) ? ` (레벨 완료 ${crit.levelsCompleted}, JSON 성공률 ${crit.jsonSuccessOk}, OOM 없음 ${crit.noOom})` : ''}`);
+  L.push('', `- 통과 여부: ${b.passed === true ? '통과' : b.passed === false ? '미통과' : NOT_RUN}${isObj(crit) ? ` (레벨 완료 ${val(crit.levelsCompleted)}, JSON 성공률 ${val(crit.jsonSuccessOk)}, OOM 없음 ${val(crit.noOom)})` : ''}`);
   return L.join('\n');
 }
 
@@ -248,8 +248,10 @@ function qualitySection(R) {
     L.push(`- 품질 측정(test-results.json quality): ${NOT_RUN}`);
   } else {
     const q = t.quality;
-    if (q.quick === true) L.push(`> 빠른 실행(${num(q.cases)}건) — 참고용: 과제별 ${num(q.cases)}건만 측정했습니다.`, '');
-    else L.push(`- 전체 실행: 과제별 ${num(q.cases)}건`);
+    const casesTxt = isNum(q.cases) ? `${q.cases}건` : NOT_RUN;
+    if (q.quick === true) L.push(`> 빠른 실행(${casesTxt}) — 참고용: 과제별 ${casesTxt}만 측정했습니다.`, '');
+    else if (q.quick === false) L.push(`- 전체 실행: 과제별 ${casesTxt}`);
+    else L.push(`- 실행 구분(빠른/전체): ${NOT_RUN}`);
     const g = q.gate || {};
     const row = (name, k) => {
       const x = g[k] || {};
@@ -350,7 +352,7 @@ function issues(R) {
     for (const [k, v] of Object.entries(isObj(t.checks) ? t.checks : {})) if (v === false) out.push(`점검 실패: ${txt(k, 60)}`);
     for (const s of arr(t.skipped)) out.push(`점검 건너뜀: ${txt(s && s.check, 60)} — ${txt(s && s.reason, 120)}`);
     for (const s of arr(t.scenarios)) if (s && ['fail', 'unverified', 'skipped'].includes(s.status)) out.push(`시나리오 ${txt(s.status, 20)}: ${txt(s.name, 80)}`);
-    if (isObj(t.quality) && t.quality.quick === true) out.push(`품질: 빠른 실행(${num(t.quality.cases)}건) — 참고용`);
+    if (isObj(t.quality) && t.quality.quick === true) out.push(`품질: 빠른 실행(${isNum(t.quality.cases) ? `${t.quality.cases}건` : NOT_RUN}) — 참고용`);
     const g = t.loraGate;
     if (isObj(g) && g.keep !== undefined && g.authoritative !== true) out.push('LoRA 게이트: 참고용 (확정 아님)');
     if (isObj(g) && g.skipped !== undefined) out.push(`LoRA 게이트 건너뜀: ${txt(g.skipped, 120)}`);
@@ -432,9 +434,16 @@ function buildMigrationReport(input = {}) {
 // ---- secret scan (bundle gate) ----
 // Returns [{kind}] — kinds: home-path | token | secret-value. Findings never echo the matched text.
 // System profile folders are not a person's name; anything else under C:\\Users\\<name> is.
-const HOME_RE = /[A-Za-z]:(?:\\\\|\\|\/)+Users(?:\\\\|\\|\/)+([^\\/"'\s]+(?: Users?)?)/gi;
-const SYSTEM_PROFILES = new Set(['all users', 'default user', 'default', 'public', 'defaultuser0']);
-const hasHomePath = (s) => [...s.matchAll(HOME_RE)].some((m) => !SYSTEM_PROFILES.has(m[1].toLowerCase()));
+const HOME_RE = /[A-Za-z]:(?:\\\\|\\|\/)+Users(?:\\\\|\\|\/)+(All Users|Default User|[^\\/"'\s]+)(?=([\\/"'\s]|$))/gi;
+// Multi-word system names may be followed by whitespace; single-word ones only by a separator, quote or end
+// ("C:\\Users\\Public Smith" is a person, not the Public profile).
+const SYSTEM_MULTI = new Set(['all users', 'default user']);
+const SYSTEM_SINGLE = new Set(['default', 'public', 'defaultuser0']);
+const hasHomePath = (s) => [...s.matchAll(HOME_RE)].some((m) => {
+  const n = m[1].toLowerCase();
+  if (SYSTEM_MULTI.has(n)) return false;
+  return !(SYSTEM_SINGLE.has(n) && !/\s/.test(m[2]));
+});
 const SHA256_KEY_RE = /("sha256"\s*:\s*")[0-9a-fA-F]{64}(")/g;
 
 function scanForSecrets(text, { secretValues = [], allowHex = [KOREAN_LORA_SHA256] } = {}) {
@@ -515,6 +524,18 @@ function secretValuesFor(resolved, repoRoot) {
   return vals.filter((v) => v.length >= 8);
 }
 
+// Defense in depth: free-text keys never go into a bundle copy; long strings are cut.
+const DROP_KEY_RE = /^(prompt|response|content|body|text|messages?|input|output)(Text)?$/i;
+function sanitizeForBundle(v) {
+  if (typeof v === 'string') return v.length > 300 ? `[truncated ${v.length} chars]` : v;
+  if (Array.isArray(v)) return v.map(sanitizeForBundle);
+  if (isObj(v)) {
+    const o = {};
+    for (const [k, x] of Object.entries(v)) if (!DROP_KEY_RE.test(k)) o[k] = sanitizeForBundle(x);
+    return o;
+  }
+  return v;
+}
 const stageName = (n) => (/\.redacted\.json$/.test(n) ? n : n.replace(/\.json$/i, '.redacted.json'));
 
 // opts: { configPath, reportDir?, stageDir?, home?, now?, bundleName? }
@@ -575,7 +596,7 @@ function makeReport(opts) {
     let obj;
     try { obj = JSON.parse(text); } catch { obj = undefined; }
     if (obj === undefined) { add(stageName(name), redactText(text)); return; }
-    const red = redactReport(obj, { home });
+    const red = sanitizeForBundle(redactReport(obj, { home }));
     if (isObj(red) && red.localOnly === true) { red.localOnly = false; red.note = 'Redacted copy: home path replaced by ~.'; }
     add(stageName(name), `${JSON.stringify(red, null, 2)}\n`);
   };
@@ -603,4 +624,4 @@ function makeReport(opts) {
   return result;
 }
 
-module.exports = { buildMigrationReport, scanForSecrets, loraStatus, makeReport, SETUP_TEXT, KOREAN_SEC };
+module.exports = { sanitizeForBundle, buildMigrationReport, scanForSecrets, loraStatus, makeReport, SETUP_TEXT, KOREAN_SEC };

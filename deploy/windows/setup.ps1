@@ -119,6 +119,7 @@ function Stop-Setup([string]$Step, [int]$Code, [string]$Why) {
     Write-Host 'To build a report from the results collected so far:'
     Write-Host ('  ' + (Get-ResumeCommand 'report'))
   }
+  if ($script:ServicesNote) { Write-Host $script:ServicesNote -ForegroundColor Yellow }
   Write-Host ('State file: {0}' -f $script:StatePath)
   if ($Code -le 0) { $Code = 1 }
   exit $Code
@@ -140,15 +141,41 @@ function Invoke-InConsole([string]$Script, [hashtable]$Params) {
 }
 
 # Long non-interactive step that starts services: Invoke-NtisChildScript (file-redirected output, polled deadline).
+# A timed-out or failed 04/07 can leave the llama-server / Gateway it started: stop them (06-stop checks PID + CommandLine,
+# never names). Skipped when the stack was already running before the step (not ours) and on exit 3 (GPU yield: nothing started).
+$script:ServicesNote = $null
+function Stop-StepServices([bool]$WasRunning, [bool]$FlagExisted, $Cfg) {
+  if ($WasRunning) { $script:ServicesNote = 'The service stack was already running before this step, so it was left running.'; return }
+  $manual = ('powershell -NoProfile -ExecutionPolicy Bypass -File "{0}" -ConfigPath "{1}"' -f (Join-Path $PSScriptRoot '06-stop.ps1'), $ConfigPath)
+  $sc = $null
+  try {
+    if ($Cfg) { $sc = [int](@(Invoke-NtisStop -Config $Cfg -FlagExisted $FlagExisted)[-1]) }
+    else { $sc = [int](@(Invoke-NtisChildScript -Script (Join-Path $PSScriptRoot '06-stop.ps1') -ScriptArgs @('-ConfigPath', $ConfigPath) -TimeoutSec 120)[-1]) }
+  } catch { $sc = -9 }
+  if ($sc -eq 0) { $script:ServicesNote = 'Services started by this step were stopped (06-stop).' }
+  else { $script:ServicesNote = ('Could not stop the services automatically (06-stop exit {0}). Stop them manually with: {1}' -f $sc, $manual) }
+}
+
 function Invoke-Wrapped([string]$Script, [string[]]$ScriptArgs, [int]$TimeoutSec) {
+  $cfg = $null; $wasRunning = $false; $flagExisted = $false
+  try {
+    $cfg = Get-NtisConfig -ConfigPath $ConfigPath
+    $wasRunning = [bool](Test-NtisStackRunning -Config $cfg)
+    $flagExisted = Test-Path -LiteralPath (Get-MaintenanceFlag $cfg)
+  } catch { $cfg = $null }
   Write-Host ("[RUN] {0} (output is shown when it finishes; can take a long time, limit {1} min)" -f (Split-Path -Leaf $Script), [int]($TimeoutSec / 60))
+  $code = 1
+  # TEST ONLY: NTIS_SETUP_WRAP_TIMEOUT_SEC shortens the limit to exercise the timeout cleanup
+  if ($env:NTIS_SETUP_WRAP_TIMEOUT_SEC -match '^\d+$') { $TimeoutSec = [int]$env:NTIS_SETUP_WRAP_TIMEOUT_SEC }
   try {
     $r = @(Invoke-NtisChildScript -Script $Script -ScriptArgs $ScriptArgs -TimeoutSec $TimeoutSec)
-    return [int]$r[-1]
+    $code = [int]$r[-1]
   } catch {
     Write-Host ("[FAIL] {0}" -f $_.Exception.Message) -ForegroundColor Red
-    return 1
+    $code = 1
   }
+  if ($code -ne 0 -and $code -ne 3) { Stop-StepServices $wasRunning $flagExisted $cfg }
+  return $code
 }
 
 function Get-LoraStatus {
@@ -265,7 +292,7 @@ for ($i = $fromIdx; $i -lt $Steps.Count; $i++) {
     Write-Host ("[OK] step {0} done" -f $name) -ForegroundColor Green
   } elseif ($name -eq '03' -and $code -eq 4) {
     Set-StepRec $name 'none' 4 $started
-    Write-Host '[NONE] 03 found no serviceable configuration. 04 and 07 are skipped; the report will show the exclusion reasons.' -ForegroundColor Yellow
+    Write-Host '[NONE] 03 found no serviceable configuration. 04 and 07 are skipped; the report will show the exclusion reasons. To try another model: 03-optimize.ps1 -ModelPath <gguf>, or after changing the config run: setup.cmd -From 03' -ForegroundColor Yellow
   } elseif ($code -eq 3) {
     Set-StepRec $name 'yield' 3 $started
     Write-Host '[YIELD] exit 3: the GPU is in use (another llama-server / personal chat server / low free VRAM), another optimize run is active, or the config is missing.' -ForegroundColor Yellow
@@ -291,11 +318,17 @@ for ($i = $fromIdx; $i -lt $Steps.Count; $i++) {
       Write-Host ("State file moved to {0}" -f $newPath)
     }
     $ls = Get-LoraStatus
-    if ($ls -and -not [bool]$ls.koreanConfigured) {
+    if (-not $ls) {
+      Write-Host '[WARN] could not check Korean LoRA status (lora-status failed); check serviceLoras in the config yourself.' -ForegroundColor Yellow
+    } elseif (-not [bool]$ls.koreanConfigured) {
       Write-Host ''
       if ($ls.PSObject.Properties['message'] -and $ls.message) { Write-Host $ls.message -ForegroundColor Yellow }
-      else { Write-Host '[WARN] No Korean LoRA is configured: answers may contain hanzi and the 07 quality check will likely fail. See START-HERE, section "Korean LoRA".' -ForegroundColor Yellow }
+      else { Write-Host '[WARN] No Korean LoRA is configured: answers may contain hanzi and the 07 quality check will likely fail. See START-HERE.md, section "Korean LoRA preparation".' -ForegroundColor Yellow }
       Write-Host ''
+      if (-not (Confirm-Ntis -Question 'Continue without Korean LoRA? 07 quality check will likely fail.' -Kind safe -Yes:$Yes)) {
+        Set-StepRec '02' 'lora-pending' 0 $started
+        Stop-Setup '02' 2 'stopped at your request: prepare the Korean LoRA, then resume'
+      }
     }
   }
 }
@@ -316,8 +349,8 @@ if ($reportRec -and [string]$reportRec.status -eq 'done' -and (Test-Path -Litera
   else {
     Write-Host 'Next steps (guidance only, nothing is run for you):'
     Write-Host '  1. Bring the bundle ZIP above back to the lab (it holds no keys and no full paths).'
-    Write-Host '  2. Autostart: step 09 (register the service to start at boot).'
-    Write-Host '  3. Tunnel: run enable-tunnel only after the lab approves.'
+    Write-Host '  2. Autostart: deploy\windows\09-autostart.ps1.'
+    Write-Host '  3. Tunnel: run deploy\windows\enable-tunnel.ps1 only after the lab approves.'
   }
 }
 exit 0
