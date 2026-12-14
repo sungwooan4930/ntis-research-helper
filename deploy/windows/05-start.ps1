@@ -3,7 +3,8 @@
 param(
   [string]$ConfigPath,
   [switch]$NoWatchdog,
-  [int]$LlamaWaitSec = 180
+  [int]$LlamaWaitSec = 180,
+  [int]$MutexWaitSec = 60
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -35,6 +36,18 @@ try {
   $GwHealth = "http://127.0.0.1:$($cfg.servicePorts.gateway)/health"
 
   Initialize-NtisSecrets -Config $cfg
+
+  # 동시 실행 방지: 이름 있는 뮤텍스. 다른 05-start가 진행 중이면 MutexWaitSec까지 대기.
+  $mutex = New-Object System.Threading.Mutex($false, 'Global\NTISHelper-start')
+  $held = $false
+  try {
+    try { $held = $mutex.WaitOne([TimeSpan]::FromSeconds($MutexWaitSec)) }
+    catch [System.Threading.AbandonedMutexException] { $held = $true }
+    if (-not $held) {
+      $other = Get-ServiceProcess -Role llama -Config $cfg
+      if ($other) { Write-Host '[SKIP] 다른 05-start가 시작 진행 중 / another start in progress'; exit 0 }
+      throw "다른 05-start가 ${MutexWaitSec}초 넘게 진행 중 / another start still running"
+    }
 
   # 1) llama-server
   $llama = Get-ServiceProcess -Role llama -Config $cfg
@@ -102,6 +115,10 @@ try {
       Set-Content -Path $wdPidFile -Value $wd.Id -Encoding ascii
       Write-Host "[OK] watchdog 시작 (PID $($wd.Id)) / started"
     }
+  }
+  } finally {
+    if ($held) { $mutex.ReleaseMutex() }
+    $mutex.Dispose()
   }
   exit 0
 } catch {

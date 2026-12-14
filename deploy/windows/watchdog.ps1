@@ -10,7 +10,15 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'lib\common.ps1')
 
-$cfg = Get-NtisConfig -ConfigPath $ConfigPath
+try {
+  $cfg = Get-NtisConfig -ConfigPath $ConfigPath
+} catch {
+  $fb = Join-Path $env:TEMP 'ntis-watchdog-error.log'
+  Add-Content -Path $fb -Value ('{0} watchdog 설정 오류 / config error: {1}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $_.Exception.Message) -Encoding UTF8
+  Write-Host "[FAIL] $($_.Exception.Message)" -ForegroundColor Red
+  if ($_.Exception.Message -like 'NOT_CONFIGURED*') { exit 3 }
+  exit 1
+}
 $FlagFile = Get-MaintenanceFlag $cfg
 $GaveUp = Get-GaveUpFlag $cfg
 $Start = Join-Path $PSScriptRoot '05-start.ps1'
@@ -74,7 +82,19 @@ $loadingSince = $null
 $gaveUpLogged = $false
 $yieldUntil = $null
 $iter = 0
-Set-Content -Path (Join-Path (Get-RunDir $cfg) "watchdog.pid") -Value $PID -Encoding ascii
+# 단일 실행 보장: 다른 살아있는 watchdog.ps1이 있으면 종료
+$wdPidFile = Join-Path (Get-RunDir $cfg) 'watchdog.pid'
+if (Test-Path $wdPidFile) {
+  $oid = 0
+  if ([int]::TryParse(("$(Get-Content $wdPidFile | Select-Object -First 1)").Trim(), [ref]$oid) -and $oid -ne $PID) {
+    $oc = Get-CimInstance Win32_Process -Filter "ProcessId=$oid" -ErrorAction SilentlyContinue
+    if ($oc -and $oc.CommandLine -match 'watchdog\.ps1') {
+      Write-Log "다른 watchdog 이미 실행 중 (PID $oid): 종료 / another watchdog is running, exiting"
+      exit 0
+    }
+  }
+}
+Set-Content -Path $wdPidFile -Value $PID -Encoding ascii
 Write-Log "watchdog 시작 / started (interval ${IntervalSec}s, yield retry ${YieldRetrySec}s)"
 while ($true) {
   $iter++

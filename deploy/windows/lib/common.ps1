@@ -84,7 +84,11 @@ function Get-ServiceProcess {
     if ($cim) {
       $okProc = $false
       if ($Role -eq 'llama') {
-        $okProc = ($cim.Name -eq 'llama-server.exe') -and ($cim.CommandLine -match '--api-key-file')
+        $okProc = ($cim.Name -eq 'llama-server.exe') -and ($cim.CommandLine -match '--api-key-file') -and
+          ($cim.CommandLine -match ('--port\s+' + [int]$Config.servicePorts.llama + '(\s|$)'))
+        if ($okProc -and $cim.ExecutablePath) {
+          $okProc = [string]::Equals($cim.ExecutablePath, $Config.llamaServerPath, [StringComparison]::OrdinalIgnoreCase)
+        }
       } else {
         $okProc = ($cim.Name -eq 'node.exe') -and ($cim.CommandLine -match 'local-gateway[\\/]server\.js')
       }

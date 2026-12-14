@@ -4,7 +4,7 @@
 //   node scripts/e2e-local.js scenarios   장애·보안 시나리오 (llama/Gateway를 종료·재시작함)
 //   node scripts/e2e-local.js quality     품질 측정 (30건 평가·검토, 3회 반복, 이름 가린 비교)
 // 합성 문서(test/fixtures/proposals)만 사용한다. 응답 본문·문서 원문·키·인증 헤더는 출력·저장하지 않고 숫자/코드만 기록한다.
-// 전제: 스택이 이미 실행 중(scripts/start-local.ps1). 이 스크립트는 자신이 띄운 server.js 자식만 PID로 종료한다.
+// 전제: 스택이 이미 실행 중(deploy/windows/05-start.ps1). 이 스크립트는 자신이 띄운 server.js 자식만 PID로 종료한다.
 // 테스트용 자식 프로세스 환경에서만 RATE_LIMIT_AI_HEAVY/RATE_LIMIT_KEYWORDS를 올린다(.env는 건드리지 않음).
 // 결과: C:\LocalLLM\bench\e2e-<mode>-<timestamp>.json
 
@@ -50,6 +50,8 @@ const markers = fixtures.map((t, i) => {
 });
 
 // ---------- 프로세스·스택 제어 ----------
+// common.ps1 헬퍼 + 병합 설정 로드 ($c)
+const SVC_PS = ". ./deploy/windows/lib/common.ps1; $c = Get-NtisConfig; ";
 function ps(command, timeout = 60000) {
   return new Promise((resolve) => execFile('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', command],
     { windowsHide: true, timeout, cwd: ROOT }, (e, out) => resolve({ ok: !e, out: String(out || '').trim() })));
@@ -62,22 +64,22 @@ async function waitUntil(fn, sec, stepMs = 500) {
   while (Date.now() - t0 < sec * 1000) { if (await fn()) return true; await sleep(stepMs); }
   return false;
 }
-// llama-server만 종료(프로세스 이름 llama-server — stop-local.ps1과 동일)
+// 서비스 llama-server만 종료: PID 파일 + CommandLine 검증(common.ps1 Get-ServiceProcess). 이름으로 종료하지 않는다.
 async function killLlama() {
   harvestLogs();
-  await ps('Get-Process llama-server -ErrorAction SilentlyContinue | Stop-Process -Force');
+  await ps(SVC_PS + '$p = Get-ServiceProcess -Role llama -Config $c; if ($p) { Stop-Process -Id $p.Id -Force; "killed" } else { "none" }');
   return waitUntil(async () => !(await httpOk(`${LLAMA}/health`)), 30);
 }
-// Gateway는 검증된 PID(CommandLine에 local-gateway/server.js)로만 종료(lib-local.ps1 Get-GatewayProcess)
+// Gateway는 검증된 PID(CommandLine에 local-gateway/server.js)로만 종료(common.ps1 Get-ServiceProcess)
 async function killGateway() {
   harvestLogs();
-  const r = await ps('. ./scripts/lib-local.ps1; $g = Get-GatewayProcess; if ($g) { Stop-Process -Id $g.Id -Force; "killed" } else { "none" }');
+  const r = await ps(SVC_PS + '$g = Get-ServiceProcess -Role gateway -Config $c; if ($g) { Stop-Process -Id $g.Id -Force; "killed" } else { "none" }');
   await waitUntil(async () => !(await httpOk(`${GATEWAY}/health`)), 15);
   return r.out;
 }
 function startLocal() {
   return new Promise((resolve) => {
-    execFile('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'scripts/start-local.ps1'],
+    execFile('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'deploy/windows/05-start.ps1', '-NoWatchdog'],
       { windowsHide: true, timeout: 420000, cwd: ROOT }, (e) => resolve(!e));
   });
 }
@@ -230,7 +232,7 @@ function leakCheck(label, text) {
 // 시나리오
 // =====================================================================
 async function scenarios() {
-  if (!(await stackUp())) throw new Error('스택이 실행 중이 아닙니다: scripts/start-local.ps1');
+  if (!(await stackUp())) throw new Error('스택이 실행 중이 아닙니다: deploy/windows/05-start.ps1');
   const gwLogOffset = fileSize(GW_OUT_LOG);
 
   // --- 1. 정상 3기능 ---
