@@ -21,6 +21,12 @@ test('release: up to date', () => {
   assert.strictEqual(planUpdate({ currentTag: 'v20261214.1', latestTag: 'v20261214.2' }), 'UPDATE');
   assert.strictEqual(planUpdate({ currentTag: null, latestTag: 'v20261214.2' }), 'UPDATE');
   assert.strictEqual(planUpdate({ currentTag: 'v20261214.1', latestTag: null }), 'NO_TAGS');
+  // M2: untagged checkout whose HEAD already contains the latest tag -> never downgrade
+  assert.strictEqual(planUpdate({ currentTag: null, latestTag: 'v20261214.2', latestIsAncestor: true }), 'UP_TO_DATE');
+  assert.strictEqual(planUpdate({ currentTag: null, latestTag: 'v20261214.2', latestIsAncestor: false }), 'UPDATE');
+  assert.strictEqual(planUpdate({ currentTag: null, latestTag: null, latestIsAncestor: true }), 'NO_TAGS');
+  // a tagged checkout is decided by tag order only (an older tag is an ancestor too, that must still update)
+  assert.strictEqual(planUpdate({ currentTag: 'v20261214.1', latestTag: 'v20261214.2', latestIsAncestor: true }), 'UPDATE');
 });
 test('release: compareTags orders by date then number', () => {
   assert.ok(compareTags('v20261214.2', 'v20261214.10') < 0);
@@ -119,7 +125,12 @@ test('release-cli: plan, next-tag and outcome commands', () => {
   const { main } = require('../../deploy/release-cli');
   const run = (argv, stdin) => { const o = []; const e = []; const code = main(argv, { out: (s) => o.push(s), err: (s) => e.push(s), stdin }); return { code, out: o.join('\n'), err: e.join('\n') }; };
   const p = run(['plan'], JSON.stringify({ tags: ['v20261214.1', 'v20261214.2', 'foo'], currentTag: 'v20261214.1' }));
-  assert.deepStrictEqual(JSON.parse(p.out), { latestTag: 'v20261214.2', plan: 'UPDATE' });
+  assert.deepStrictEqual(JSON.parse(p.out), { latestTag: 'v20261214.2', plan: 'UPDATE', exitCode: null });
+  // M1: no release tags yet = nothing to update (exit 10, same as up to date), not an error
+  assert.deepStrictEqual(JSON.parse(run(['plan'], JSON.stringify({ tags: ['foo'], currentTag: null })).out), { latestTag: null, plan: 'NO_TAGS', exitCode: 10 });
+  // M2: untagged HEAD that contains the latest tag
+  assert.deepStrictEqual(JSON.parse(run(['plan'], JSON.stringify({ tags: ['v20261214.1'], currentTag: null, latestIsAncestor: true })).out),
+    { latestTag: 'v20261214.1', plan: 'UP_TO_DATE', exitCode: 10 });
   assert.strictEqual(run(['next-tag'], JSON.stringify({ tags: ['v20261214.1'], date: '20261214' })).out, 'v20261214.2');
   assert.strictEqual(run(['outcome']).code, 1); // no --npm-ok, no results
   assert.strictEqual(run(['bogus']).code, 2);

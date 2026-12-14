@@ -389,6 +389,17 @@ function Confirm-Ntis {
   return (("$ans").Trim() -match '^(y|yes)$')
 }
 
+# -AllowDownload on 08-update / 09-autostart / 10-rollback auto-answers their restricted Y/N (update, autostart, rollback), which
+# the Global Constraints reserve for an interactive answer. It is honoured only in an automated test run (environment variable
+# NTIS_TEST_MODE=1); otherwise the script must refuse before changing anything. Returns $true when the run may continue.
+function Test-NtisTestOnlySwitch {
+  param([switch]$AllowDownload, [Parameter(Mandatory)][string]$ScriptName)
+  if (-not $AllowDownload) { return $true }
+  if ("$env:NTIS_TEST_MODE" -eq '1') { Write-Host "[TEST] -AllowDownload with NTIS_TEST_MODE=1: the Y/N is answered automatically"; return $true }
+  Write-Host "[FAIL] -AllowDownload is for automated tests only (it also needs the environment variable NTIS_TEST_MODE=1). Run $ScriptName without -AllowDownload and answer the Y/N yourself. Nothing was changed." -ForegroundColor Red
+  return $false
+}
+
 # Number prompt (1..Max). -Preset (>0) skips the prompt. -Default used on empty input / non-interactive.
 function Read-NtisChoice {
   param([Parameter(Mandatory)][string]$Question, [Parameter(Mandatory)][int]$Max, [int]$Preset = 0, [int]$Default = 1, [switch]$Yes)
@@ -587,6 +598,39 @@ function Get-ServiceLlamaCommandLine {
 }
 
 # ---- release / update helpers (08-update, 10-rollback, make-package, release-tag) ----
+
+# dataDir read straight from a config file WITHOUT the node CLI (10-rollback runs from a pre-update snapshot and must work before
+# the old files are back). Environment variables (%USERPROFILE%, %TEMP%, ...) are expanded like deploy/lib/config.js resolveDataDir;
+# an unresolved %NAME% throws instead of yielding a relative path. Absent dataDir: %USERPROFILE%\NTISHelper.
+function Get-NtisDataDirFromFile {
+  param([Parameter(Mandatory)][string]$ConfigPath)
+  $raw = (Get-Content -LiteralPath $ConfigPath -Raw -Encoding UTF8) -replace '^\s*\uFEFF', '' | ConvertFrom-Json
+  $d = '%USERPROFILE%\NTISHelper'
+  if ($raw.PSObject.Properties['dataDir'] -and $raw.dataDir) { $d = [string]$raw.dataDir }
+  $x = [Environment]::ExpandEnvironmentVariables($d)
+  if ($x -match '%[^%]+%') { throw "cannot resolve $($Matches[0]) in dataDir: $d" }
+  return $x
+}
+
+# The update record 10-rollback uses: <backupRoot>\<To>\update.json for -To, else the newest backup with an update.json whose
+# status is not 'rolledback'. Returns @{ Path; Reason } (Path $null with Reason NO_RECORD_AT / NO_BACKUP when nothing is found).
+function Find-NtisUpdateRecord {
+  param([Parameter(Mandatory)][string]$BackupRoot, [string]$To)
+  if ($To) {
+    $p = Join-Path (Join-Path $BackupRoot $To) 'update.json'
+    if (Test-Path -LiteralPath $p) { return @{ Path = $p; Reason = $null } }
+    return @{ Path = $null; Reason = "NO_RECORD_AT $p" }
+  }
+  if (Test-Path -LiteralPath $BackupRoot) {
+    foreach ($d in (Get-ChildItem -LiteralPath $BackupRoot -Directory | Sort-Object Name -Descending)) {
+      $p = Join-Path $d.FullName 'update.json'
+      if (-not (Test-Path -LiteralPath $p)) { continue }
+      try { $st = (Get-Content -LiteralPath $p -Raw -Encoding UTF8 | ConvertFrom-Json).status } catch { continue }
+      if ($st -ne 'rolledback') { return @{ Path = $p; Reason = $null } }
+    }
+  }
+  return @{ Path = $null; Reason = "NO_BACKUP $BackupRoot" }
+}
 
 # Quote items into one Windows command line.
 function ConvertTo-NtisArgLine {

@@ -27,10 +27,20 @@ function pickLatestVerifiedTag(tags) {
   return best;
 }
 
-function planUpdate({ currentTag, latestTag } = {}) {
+// latestIsAncestor: for a checkout with no release tag on HEAD (e.g. a clone of main after the merge), whether the latest tag's
+// commit is an ancestor of HEAD (08-update asks git: merge-base --is-ancestor). Then HEAD already contains that release and
+// "updating" would check out OLDER code: never downgrade.
+function planUpdate({ currentTag, latestTag, latestIsAncestor } = {}) {
   if (!parseTag(latestTag)) return 'NO_TAGS';
   if (parseTag(currentTag) && compareTags(currentTag, latestTag) >= 0) return 'UP_TO_DATE'; // never downgrade
+  if (!parseTag(currentTag) && latestIsAncestor === true) return 'UP_TO_DATE'; // untagged HEAD already contains it
   return 'UPDATE';
+}
+
+// 08-update exit code for a plan that changes nothing: 10 = nothing to update (already up to date, or no release tag exists yet).
+const NOTHING_TO_UPDATE_EXIT = 10;
+function planExitCode(plan) {
+  return plan === 'UP_TO_DATE' || plan === 'NO_TAGS' ? NOTHING_TO_UPDATE_EXIT : null;
 }
 
 // date = 'YYYYMMDD'. Returns the next free vYYYYMMDD.n.
@@ -128,4 +138,4 @@ function decideUpdateOutcome({ npmTestOk, tests, baseline } = {}) {
   return { ok: reasons.length === 0, reasons };
 }
 
-module.exports = { baselineUsable, schemaFloor, TAG_PATTERN, parseTag, compareTags, pickLatestVerifiedTag, planUpdate, nextReleaseTag, decideUpdateOutcome, REQUIRED_CHECKS };
+module.exports = { NOTHING_TO_UPDATE_EXIT, planExitCode, baselineUsable, schemaFloor, TAG_PATTERN, parseTag, compareTags, pickLatestVerifiedTag, planUpdate, nextReleaseTag, decideUpdateOutcome, REQUIRED_CHECKS };

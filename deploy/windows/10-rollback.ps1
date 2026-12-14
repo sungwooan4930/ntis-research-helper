@@ -9,7 +9,7 @@
   and the new .git folder is renamed to .git.rolledback-<ts> (not deleted).
 
   Without -To the newest backup that has an update.json and is not already rolled back is used.
-  Without -Auto a restricted Y/N is asked (-Yes does not exist; -AllowDownload is for automated tests only).
+  Without -Auto a restricted Y/N is asked (-Yes does not exist; -AllowDownload is for automated tests only and needs NTIS_TEST_MODE=1).
   08-update runs a pre-update copy of this script (the new version never rolls itself back); it needs only the recorded
   update.json, not the repo's node CLI, until the old files are restored.
 .NOTES
@@ -26,6 +26,8 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'lib\common.ps1')
 
+if (-not (Test-NtisTestOnlySwitch -AllowDownload:$AllowDownload -ScriptName '10-rollback.ps1')) { exit 1 }
+
 $Repo = Get-RepoRoot
 if (-not $ConfigPath) { $ConfigPath = Get-DefaultConfigPath }
 
@@ -34,28 +36,16 @@ function Stop-Rollback([string]$Message, [int]$Code = 1) {
   exit $Code
 }
 
-# data dir straight from the config file (no node needed): <dataDir>\backups holds the records
-$dataDir = Join-Path $env:USERPROFILE 'NTISHelper'
-try {
-  $raw = Get-Content -LiteralPath $ConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json
-  if ($raw.PSObject.Properties['dataDir'] -and $raw.dataDir) { $dataDir = [string]$raw.dataDir }
-} catch { Stop-Rollback "cannot read $ConfigPath : $($_.Exception.Message)" 1 }
+# data dir straight from the config file (no node needed; %VAR% expanded): <dataDir>\backups holds the records
+try { $dataDir = Get-NtisDataDirFromFile -ConfigPath $ConfigPath }
+catch { Stop-Rollback "cannot read the data folder from $ConfigPath : $($_.Exception.Message)" 1 }
 $backupRoot = Join-Path $dataDir 'backups'
 
-$recPath = $null
-if ($To) {
-  $recPath = Join-Path (Join-Path $backupRoot $To) 'update.json'
-  if (-not (Test-Path -LiteralPath $recPath)) { Stop-Rollback "no update record at $recPath" 1 }
-} else {
-  if (Test-Path -LiteralPath $backupRoot) {
-    foreach ($d in (Get-ChildItem -LiteralPath $backupRoot -Directory | Sort-Object Name -Descending)) {
-      $p = Join-Path $d.FullName 'update.json'
-      if (-not (Test-Path -LiteralPath $p)) { continue }
-      try { $st = (Get-Content -LiteralPath $p -Raw -Encoding UTF8 | ConvertFrom-Json).status } catch { continue }
-      if ($st -ne 'rolledback') { $recPath = $p; break }
-    }
-  }
-  if (-not $recPath) { Write-Host '[SKIP] no update backup to roll back to'; exit 2 }
+$found = Find-NtisUpdateRecord -BackupRoot $backupRoot -To $To
+$recPath = $found.Path
+if (-not $recPath) {
+  if ($To) { Stop-Rollback "no update record at $(Join-Path (Join-Path $backupRoot $To) 'update.json')" 1 }
+  Write-Host "[SKIP] no update backup to roll back to (looked in $backupRoot)"; exit 2
 }
 $rec = Get-Content -LiteralPath $recPath -Raw -Encoding UTF8 | ConvertFrom-Json
 $backupDir = Split-Path -Parent $recPath

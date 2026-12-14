@@ -15,7 +15,7 @@
   principal (administrator). If such a task exists, -Enable replaces it after the Y/N; if Windows refuses (it needs
   elevation then), run scripts\uninstall-autostart.ps1 as administrator and try again.
 .PARAMETER AllowDownload
-  Answers the Y/N prompt automatically. FOR AUTOMATED TESTS ONLY.
+  Answers the Y/N prompt automatically. FOR AUTOMATED TESTS ONLY: refused unless the environment variable NTIS_TEST_MODE=1.
 .NOTES
   Exit codes: 0 done (or nothing to do), 1 error, 2 declined.
 #>
@@ -29,6 +29,8 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'lib\common.ps1')
+
+if (-not (Test-NtisTestOnlySwitch -AllowDownload:$AllowDownload -ScriptName '09-autostart.ps1')) { exit 1 }
 
 $TaskName = 'NTIS-AI-Local'
 $Repo = Get-RepoRoot

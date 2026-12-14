@@ -26,9 +26,9 @@
 .PARAMETER CheckOnly
   Print the plan (current tag, newest tag) and exit without changing anything.
 .PARAMETER AllowDownload
-  Answers the Y/N prompt automatically. FOR AUTOMATED TESTS ONLY.
+  Answers the Y/N prompt automatically. FOR AUTOMATED TESTS ONLY: refused unless the environment variable NTIS_TEST_MODE=1.
 .NOTES
-  Exit codes: 0 updated, 10 already up to date, 2 declined, 3 GPU busy or optimize in progress, 4 update failed and rolled back OK,
+  Exit codes: 0 updated, 10 nothing to update (already up to date, or no release tag exists yet), 2 declined, 3 GPU busy or optimize in progress, 4 update failed and rolled back OK,
   5 update failed AND rollback failed (manual recovery steps are printed), 1 other error (nothing changed).
 #>
 param(
@@ -43,6 +43,8 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'lib\common.ps1')
+
+if (-not (Test-NtisTestOnlySwitch -AllowDownload:$AllowDownload -ScriptName '08-update.ps1')) { exit 1 }
 
 $DefaultOrigin = 'https://github.com/sungwooan4930/ntis-research-helper.git'
 $Repo = Get-RepoRoot
@@ -79,6 +81,13 @@ Write-Host "[..] origin: $src"
 $ls = Invoke-NtisGit -Repo $null -GitArgs @('ls-remote', '--tags', $src) -TimeoutSec 90
 if ($ls.Code -ne 0) { Stop-Update "cannot read tags from $src (git exit $($ls.Code)): $($ls.Err)" 1 }
 $remoteTags = @($ls.Out -split "`n" | ForEach-Object { if ($_ -match 'refs/tags/(\S+?)(\^\{\})?\s*$') { $Matches[1] } } | Sort-Object -Unique)
+# commit of each remote tag (the peeled ^{} line of an annotated tag wins): for the untagged-checkout ancestry check (M2)
+$remoteTagCommit = @{}
+foreach ($l in ($ls.Out -split "`n")) {
+  if ($l -match '^([0-9a-f]{40})\s+refs/tags/(\S+?)(\^\{\})?\s*$') {
+    if ($Matches[3] -or -not $remoteTagCommit.ContainsKey($Matches[2])) { $remoteTagCommit[$Matches[2]] = $Matches[1] }
+  }
+}
 
 # ---- current version ----
 $curCommit = $null; $curTag = $null; $curBranch = $null; $dirtyCount = 0
@@ -110,6 +119,18 @@ if ($p.Code -ne 0) { Stop-Update "release-cli plan failed: $($p.Err)" 1 }
 $plan = $p.Out | ConvertFrom-Json
 $target = $plan.latestTag
 $planName = $plan.plan
+# M2: an untagged checkout (e.g. a clone of main) that already contains the newest tag must not "update" to older code.
+# git answers the ancestry question; deploy/lib/release.js planUpdate decides.
+if (-not $Tag -and -not $curTag -and $hasGitDir -and $planName -eq 'UPDATE' -and $target -and $remoteTagCommit.ContainsKey($target)) {
+  $anc = Invoke-NtisGit -Repo $Repo -GitArgs @('merge-base', '--is-ancestor', $remoteTagCommit[$target], 'HEAD')
+  if ($anc.Code -eq 0) {
+    $p = Invoke-NtisReleaseCli -CliArgs @('plan') -StdIn (ConvertTo-Json -Compress -InputObject @{ tags = @($remoteTags); currentTag = $null; latestIsAncestor = $true })
+    if ($p.Code -ne 0) { Stop-Update "release-cli plan failed: $($p.Err)" 1 }
+    $plan = $p.Out | ConvertFrom-Json
+    $planName = $plan.plan
+    if ($planName -eq 'UP_TO_DATE') { Write-Host "[INFO] this checkout already contains $target (it is newer or equal): not going back to an older version" }
+  }
+}
 if ($Tag) {
   if ($Tag -notmatch '^v\d{8}\.\d+$') { Stop-Update "-Tag must look like v20261214.1 (got '$Tag')" 1 }
   if ($remoteTags -notcontains $Tag) { Stop-Update "tag $Tag does not exist at $src" 1 }
@@ -119,8 +140,11 @@ if ($Tag) {
 $curLabel = if ($curTag) { $curTag } elseif ($curCommit) { 'untagged commit ' + $curCommit.Substring(0, 8) } else { 'ZIP install (version unknown)' }
 Write-Host "[..] current: $curLabel"
 Write-Host "[..] newest : $(if ($target) { $target } else { '(none)' })"
-if ($planName -eq 'NO_TAGS') { Stop-Update "no release tags (vYYYYMMDD.n) found at $src. Nothing to update." 1 }
-if ($planName -eq 'UP_TO_DATE') { Write-Host '[OK] already up to date / nothing to do'; exit 10 }
+# exit 10 = nothing to update (already up to date, or no release tag exists yet): deploy/lib/release.js planExitCode
+$noChangeExit = 10
+if ($plan.PSObject.Properties['exitCode'] -and $null -ne $plan.exitCode) { $noChangeExit = [int]$plan.exitCode }
+if ($planName -eq 'NO_TAGS') { Write-Host "[INFO] no release tags (vYYYYMMDD.n) at $src yet: nothing to update. Nothing was changed."; exit $noChangeExit }
+if ($planName -eq 'UP_TO_DATE') { Write-Host '[OK] already up to date / nothing to do'; exit $noChangeExit }
 if ($CheckOnly) { Write-Host "[OK] update available: $curLabel -> $target (-CheckOnly: nothing changed)"; exit 0 }
 
 # ---- GPU / optimize (before any change) ----

@@ -3,14 +3,15 @@
 // Release tooling entry point for 08-update / make-package / release-tag. Deliberately separate from deploy/cli.js and
 // free of npm dependencies: 08-update snapshots this file with its lib files before checking out a new version, so the
 // decision logic that judges the new version is the old, trusted one and does not need node_modules.
-//   plan          stdin {tags, currentTag}          -> {latestTag, plan}                 exit 0
+//   plan          stdin {tags, currentTag, latestIsAncestor?} -> {latestTag, plan, exitCode} exit 0
+//                 exitCode: 08-update's exit for a no-change plan (10) or null
 //   next-tag      stdin {tags, date:'YYYYMMDD'}     -> vYYYYMMDD.n                       exit 0
 //   outcome       [--npm-ok] [--tests f] [--baseline f | --baseline-dir d] -> {ok, reasons, baseline}  exit 0 accept, 1 roll back
 //                 --baseline-dir: newest test-results.json under d (2 levels) that is comparable to --tests (see baselineUsable)
 //   scan          --root <dir>                      -> [{file, line, kind}]              exit 0 clean, 4 findings
 const fs = require('node:fs');
 const path = require('node:path');
-const { pickLatestVerifiedTag, planUpdate, nextReleaseTag, decideUpdateOutcome, baselineUsable } = require('./lib/release');
+const { pickLatestVerifiedTag, planUpdate, planExitCode, nextReleaseTag, decideUpdateOutcome, baselineUsable } = require('./lib/release');
 const { scanFiles, walkFiles } = require('./lib/secret-scan');
 
 const VALUE_FLAGS = new Set(['tests', 'baseline', 'baseline-dir', 'root']);
@@ -65,7 +66,8 @@ function main(argv, io = {}) {
       case 'plan': {
         const input = readStdinJson(io.stdin);
         const latestTag = pickLatestVerifiedTag(input.tags);
-        out(JSON.stringify({ latestTag, plan: planUpdate({ currentTag: input.currentTag || null, latestTag }) }));
+        const plan = planUpdate({ currentTag: input.currentTag || null, latestTag, latestIsAncestor: input.latestIsAncestor === true });
+        out(JSON.stringify({ latestTag, plan, exitCode: planExitCode(plan) }));
         return 0;
       }
       case 'next-tag': {
