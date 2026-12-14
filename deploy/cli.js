@@ -3,6 +3,7 @@
 const path = require('node:path');
 const { DEFAULT_CONFIG_PATH, ConfigError, loadLocalConfig, resolveConfig, checkOverrides } = require('./lib/config');
 const { buildLlamaArgs } = require('./lib/llama-args');
+const { decideGpu } = require('./lib/gpu-guard');
 const { sha256File, checkServiceLoras } = require('./lib/lora-policy');
 
 // Command dispatcher: each command is (ctx) => exit code. ctx = { args, flags, configPath, out, err }.
@@ -38,6 +39,18 @@ const COMMANDS = {
     const result = { exe: resolved.llamaServerPath, args };
     ctx.out(ctx.flags.json ? JSON.stringify(result, null, 2) : JSON.stringify(result));
     return 0;
+  },
+  // gpu-check: stdin JSON {processes, servicePids, freeVramMib, minFreeVramMib} -> decision. Exit 0 ok, 4 refused.
+  'gpu-check'(ctx) {
+    let input;
+    try {
+      input = JSON.parse(require('node:fs').readFileSync(0, 'utf8').replace(/^﻿/, ''));
+    } catch (e) {
+      throw new ConfigError('USAGE', `gpu-check stdin is not valid JSON: ${e.message}`);
+    }
+    const r = decideGpu(input);
+    ctx.out(JSON.stringify(r));
+    return r.ok ? 0 : 4;
   },
 };
 

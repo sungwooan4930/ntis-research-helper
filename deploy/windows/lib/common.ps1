@@ -1,0 +1,198 @@
+﻿# 공용 함수 (dot-source 전용) / Shared helpers for deploy/windows scripts.
+# PowerShell 5.1. All paths and ports come from config/local.json via the Node CLI.
+$script:RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
+$script:DefaultConfigPath = Join-Path $script:RepoRoot 'config\local.json'
+$script:CliJs = Join-Path $script:RepoRoot 'deploy\cli.js'
+
+function Get-DefaultConfigPath { return $script:DefaultConfigPath }
+function Get-RepoRoot { return $script:RepoRoot }
+
+# node deploy/cli.js <args> ; optional stdin text. Returns @{ Code; Out; Err }.
+function Invoke-NtisCli {
+  param([string[]]$CliArgs, [string]$StdIn = $null)
+  $node = (Get-Command node -ErrorAction Stop).Source
+  $psi = New-Object System.Diagnostics.ProcessStartInfo
+  $psi.FileName = $node
+  $q = @($script:CliJs) + $CliArgs | ForEach-Object { '"' + ($_ -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"' }
+  $psi.Arguments = $q -join ' '
+  $psi.UseShellExecute = $false
+  $psi.CreateNoWindow = $true
+  $psi.RedirectStandardOutput = $true
+  $psi.RedirectStandardError = $true
+  $psi.RedirectStandardInput = ($null -ne $StdIn)
+  $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
+  $psi.StandardErrorEncoding = [Text.Encoding]::UTF8
+  $psi.WorkingDirectory = $script:RepoRoot
+  $p = [System.Diagnostics.Process]::Start($psi)
+  if ($null -ne $StdIn) {
+    $bytes = (New-Object Text.UTF8Encoding($false)).GetBytes($StdIn)
+    $p.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
+    $p.StandardInput.Close()
+  }
+  $errTask = $p.StandardError.ReadToEndAsync()
+  $out = $p.StandardOutput.ReadToEnd()
+  $p.WaitForExit()
+  return @{ Code = $p.ExitCode; Out = $out; Err = $errTask.Result.Trim() }
+}
+
+# 병합된 설정(config --json). 실패 시 예외: 메시지가 'NOT_CONFIGURED'로 시작하면 종료 코드 3 취급.
+function Get-NtisConfig {
+  param([string]$ConfigPath)
+  if (-not $ConfigPath) { $ConfigPath = $script:DefaultConfigPath }
+  $r = Invoke-NtisCli -CliArgs @('config', '--json', '--config', $ConfigPath)
+  if ($r.Code -ne 0) {
+    if ($r.Code -eq 3) { throw "NOT_CONFIGURED: $($r.Err)" }
+    throw "설정 오류 / config error (exit $($r.Code)): $($r.Err)"
+  }
+  $cfg = $r.Out | ConvertFrom-Json
+  $cfg | Add-Member -NotePropertyName ConfigPath -NotePropertyValue $ConfigPath -Force
+  return $cfg
+}
+
+# {exe, args} (llama-args --json). 실패 시 예외.
+function Get-LlamaLaunch {
+  param([Parameter(Mandatory)]$Config)
+  $r = Invoke-NtisCli -CliArgs @('llama-args', '--json', '--config', $Config.ConfigPath)
+  if ($r.Code -ne 0) { throw "llama-args 실패 (exit $($r.Code)): $($r.Err)" }
+  return ($r.Out | ConvertFrom-Json)
+}
+
+function Get-RunDir($Config) { return (Join-Path $Config.dataDir 'run') }
+function Get-LogDir($Config) { return (Join-Path $Config.dataDir 'logs') }
+function Get-MaintenanceFlag($Config) { return (Join-Path $Config.dataDir 'maintenance.flag') }
+function Get-GaveUpFlag($Config) { return (Join-Path (Get-LogDir $Config) 'watchdog-gaveup.flag') }
+
+function Write-NtisLog {
+  param([Parameter(Mandatory)]$Config, [Parameter(Mandatory)][string]$Message, [string]$File = 'watchdog.log')
+  $dir = Get-LogDir $Config
+  New-Item -ItemType Directory -Force -Path $dir | Out-Null
+  $line = '{0} {1}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Message
+  Add-Content -Path (Join-Path $dir $File) -Value $line -Encoding UTF8
+  Write-Host $line
+}
+
+# PID 파일 + CommandLine 검증. 이름으로 찾지 않는다. 검증 실패(stale/PID 재사용)면 PID 파일을 지우고 $null.
+function Get-ServiceProcess {
+  param([Parameter(Mandatory)][ValidateSet('llama', 'gateway')][string]$Role, [Parameter(Mandatory)]$Config)
+  $pidFile = Join-Path (Get-RunDir $Config) "$Role.pid"
+  if (-not (Test-Path $pidFile)) { return $null }
+  $raw = Get-Content $pidFile -ErrorAction SilentlyContinue | Select-Object -First 1
+  $id = 0
+  $proc = $null
+  if ([int]::TryParse("$raw".Trim(), [ref]$id) -and $id -gt 0) {
+    $cim = Get-CimInstance Win32_Process -Filter "ProcessId=$id" -ErrorAction SilentlyContinue
+    if ($cim) {
+      $okProc = $false
+      if ($Role -eq 'llama') {
+        $okProc = ($cim.Name -eq 'llama-server.exe') -and ($cim.CommandLine -match '--api-key-file')
+      } else {
+        $okProc = ($cim.Name -eq 'node.exe') -and ($cim.CommandLine -match 'local-gateway[\\/]server\.js')
+      }
+      if ($okProc) { $proc = Get-Process -Id $id -ErrorAction SilentlyContinue }
+    }
+  }
+  if (-not $proc) { Remove-Item $pidFile -Force -ErrorAction SilentlyContinue }
+  return $proc
+}
+
+function Get-FreeVramMib {
+  $smi = Get-Command nvidia-smi -ErrorAction SilentlyContinue
+  if (-not $smi) { return $null }
+  try {
+    $line = & $smi.Source '--query-gpu=memory.free' '--format=csv,noheader,nounits' 2>$null | Select-Object -First 1
+    $v = 0
+    if ([int]::TryParse("$line".Trim(), [ref]$v)) { return $v }
+  } catch { }
+  return $null
+}
+
+# GPU 사용 가능 여부: 다른 llama-server(우리 PID 아님) 또는 여유 VRAM 부족이면 ok=false.
+# 반환: @{ ok; reason }  reason = FOREIGN_LLAMA | LOW_VRAM | $null
+function Test-GpuAvailable {
+  param([Parameter(Mandatory)]$Config)
+  $own = Get-ServiceProcess -Role llama -Config $Config
+  $servicePids = @()
+  if ($own) { $servicePids = @([int]$own.Id) }
+  $procs = @(Get-CimInstance Win32_Process -Filter "Name='llama-server.exe'" -ErrorAction SilentlyContinue |
+      ForEach-Object { @{ pid = [int]$_.ProcessId; name = $_.Name; commandLine = $_.CommandLine } })
+  # 우리 llama가 VRAM을 쓰는 중이면 여유 VRAM 검사는 의미 없음
+  $free = $null
+  if (-not $own) { $free = Get-FreeVramMib }
+  $payload = @{
+    processes      = $procs
+    servicePids    = $servicePids
+    freeVramMib    = $free
+    minFreeVramMib = [int]$Config.effective.minFreeVramMib
+  } | ConvertTo-Json -Depth 5 -Compress
+  $r = Invoke-NtisCli -CliArgs @('gpu-check') -StdIn $payload
+  if ($r.Code -ne 0 -and $r.Code -ne 4) { throw "gpu-check 실패 (exit $($r.Code)): $($r.Err)" }
+  $d = $r.Out | ConvertFrom-Json
+  return @{ ok = [bool]$d.ok; reason = $d.reason; freeVramMib = $free }
+}
+
+function Test-Url([string]$Url) {
+  try { return ((Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec 3).StatusCode -eq 200) } catch { return $false }
+}
+function Wait-Url([string]$Url, [int]$Sec) {
+  $sw = [Diagnostics.Stopwatch]::StartNew()
+  while ($sw.Elapsed.TotalSeconds -lt $Sec) {
+    if (Test-Url $Url) { return $true }
+    Start-Sleep -Seconds 2
+  }
+  return $false
+}
+
+function New-RandomKey {
+  $b = New-Object byte[] 32
+  $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+  try { $rng.GetBytes($b) } finally { $rng.Dispose() }
+  [Convert]::ToBase64String($b).TrimEnd('=').Replace('+', '-').Replace('/', '_')
+}
+function Write-Utf8NoBom([string]$Path, [string]$Text) {
+  [System.IO.File]::WriteAllText($Path, $Text, (New-Object System.Text.UTF8Encoding($false)))
+}
+
+# 비밀키 초기화 (구 init-local-secrets): 없을 때만 생성, 폴더 ACL은 현재 사용자 한정, 키 값은 출력하지 않음.
+function Initialize-NtisSecrets {
+  param([Parameter(Mandatory)]$Config)
+  $secretsDir = $Config.secretsDir
+  $llamaKey = Join-Path $secretsDir 'llama-api-key.txt'
+  $envFile = Join-Path $script:RepoRoot 'local-gateway\.env'
+  $envExample = Join-Path $script:RepoRoot 'local-gateway\.env.example'
+
+  $isNew = -not (Test-Path $secretsDir)
+  New-Item -ItemType Directory -Force -Path $secretsDir | Out-Null
+  if ($isNew -or -not (Get-Acl $secretsDir).AreAccessRulesProtected) {
+    & icacls $secretsDir /inheritance:r /grant:r "${env:USERNAME}:(OI)(CI)F" | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'icacls 실패 / icacls failed' }
+    Write-Host '[OK] secrets 폴더 권한: 현재 사용자 전용 / folder restricted to current user'
+  }
+
+  $llamaValue = $null
+  if (Test-Path $llamaKey) {
+    Write-Host '[SKIP] llama-api-key.txt 이미 있음 / already exists'
+  } else {
+    $llamaValue = New-RandomKey
+    Write-Utf8NoBom $llamaKey $llamaValue
+    Write-Host '[OK] llama-api-key.txt 생성 / created'
+  }
+
+  if (Test-Path $envFile) {
+    Write-Host '[SKIP] local-gateway/.env 이미 있음 / already exists'
+  } else {
+    if (-not (Test-Path $envExample)) { throw ".env.example 없음 / missing: $envExample" }
+    if (-not $llamaValue) { $llamaValue = (Get-Content -Raw $llamaKey).Trim() }
+    $gatewayValue = New-RandomKey
+    $lp = [int]$Config.servicePorts.llama
+    $gp = [int]$Config.servicePorts.gateway
+    $lines = foreach ($l in (Get-Content $envExample)) {
+      if     ($l -match '^LLAMA_API_KEY=')   { "LLAMA_API_KEY=$llamaValue" }
+      elseif ($l -match '^GATEWAY_API_KEY=') { "GATEWAY_API_KEY=$gatewayValue" }
+      elseif ($l -match '^LLAMA_BASE_URL=')  { "LLAMA_BASE_URL=http://127.0.0.1:$lp/v1" }
+      elseif ($l -match '^PORT=')            { "PORT=$gp" }
+      else { $l }
+    }
+    Write-Utf8NoBom $envFile (($lines -join "`r`n") + "`r`n")
+    Write-Host '[OK] local-gateway/.env 생성 / created'
+  }
+}

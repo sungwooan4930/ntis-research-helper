@@ -48,10 +48,9 @@ NTIS Open API와 AI(연구실 로컬 LLM + 무료 클라우드 폴백)를 활용
 ### 연구실 로컬 AI 실행 (Windows)
 
 ```powershell
-powershell -File scripts/init-local-secrets.ps1   # 최초 1회: 비밀키 생성
-powershell -File scripts/start-local.ps1          # llama-server + Gateway 시작
-powershell -File scripts/stop-local.ps1           # 중지(유지보수 모드)
-powershell -File scripts/stop-local.ps1 -Resume   # 유지보수 해제 후 시작
+powershell -File deploy/windows/05-start.ps1             # llama-server + Gateway + Watchdog 시작(비밀키는 없으면 자동 생성)
+powershell -File deploy/windows/06-stop.ps1           # 중지(유지보수 모드)
+powershell -File deploy/windows/06-stop.ps1 -Resume   # 유지보수 해제 후 시작
 node scripts/check-providers.js                   # 클라우드 제공자 점검
 ```
 

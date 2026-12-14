@@ -17,18 +17,18 @@
 ### 최초 1회: 비밀키 생성
 
 ```powershell
-powershell -File scripts/init-local-secrets.ps1
+powershell -File deploy/windows/05-start.ps1   # 비밀키가 없으면 시작 때 자동 생성
 ```
 
-llama 키와 Gateway 키를 무작위로 만들고 `local-gateway/.env`를 채운다. 이미 있으면 덮어쓰지 않으며 값은 출력하지 않는다.
+(`scripts/init-local-secrets.ps1`은 같은 로직만 따로 실행하는 호환 래퍼이다.) llama 키와 Gateway 키를 무작위로 만들고 `local-gateway/.env`를 채운다. 이미 있으면 덮어쓰지 않으며 값은 출력하지 않는다.
 
 ### 시작
 
 ```powershell
-powershell -File scripts/start-local.ps1
+powershell -File deploy/windows/05-start.ps1 [-NoWatchdog] [-ConfigPath <경로>]
 ```
 
-llama-server가 없으면 숨김 창으로 시작하고 `/health`가 200이 될 때까지 최대 180초 기다린 뒤, Gateway를 시작한다. 이미 실행 중이면 `[SKIP]`으로 넘어간다(여러 번 실행해도 안전). 모델 적재에 1~3분쯤 걸린다. 종료 코드 0이 성공이다.
+(`scripts/start-local.ps1`은 이 스크립트로 위임하는 호환 래퍼이다. 설정은 `config/local.json`.) llama-server가 없으면 GPU를 점검한 뒤 설정의 경로·인자로 숨김 창에서 직접 시작하고(PID는 `run\llama.pid`) `/health`가 200이 될 때까지 최대 180초 기다린 뒤, Gateway를 시작한다. 이미 실행 중이면 `[SKIP]`으로 넘어간다(여러 번 실행해도 안전). 모델 적재에 1~3분쯤 걸린다. Watchdog이 없으면 함께 시작한다(`-NoWatchdog`로 생략). 종료 코드 0이 성공, 3은 설정 없음 또는 **GPU 양보**이다. GPU 양보는 다른 llama-server(개인 채팅 서버 등)가 실행 중이거나 VRAM이 부족할 때 "개인 채팅 서버(또는 GPU를 쓰는 프로그램)를 먼저 종료하세요"를 출력하고, 남의 프로세스는 건드리지 않는다.
 
 상태 확인:
 
@@ -40,7 +40,7 @@ curl.exe -s http://127.0.0.1:8081/health     # Gateway: {"status":"ok"}
 ### 중지 = 유지보수 모드
 
 ```powershell
-powershell -File scripts/stop-local.ps1
+powershell -File deploy/windows/06-stop.ps1
 ```
 
 `C:\LocalLLM\maintenance.flag`를 만들고(Watchdog이 재시작하지 않도록), 기록된 PID의 Gateway와 `llama-server`를 종료한다. 점검, 모델 교체, GPU를 다른 작업에 쓸 때 사용한다. **중지하는 동안 Render는 평가·검토를 클라우드(동의한 사용자, Groq)로 돌리거나 503을 낸다.**
@@ -48,27 +48,28 @@ powershell -File scripts/stop-local.ps1
 ### 재개
 
 ```powershell
-powershell -File scripts/stop-local.ps1 -Resume
+powershell -File deploy/windows/06-stop.ps1 -Resume
 ```
 
-`maintenance.flag`를 지우고 `start-local.ps1`을 실행한다. 플래그만 수동으로 지워도 Watchdog이 다음 주기(30초)에 시작한다.
+`maintenance.flag`를 지우고 `05-start.ps1`을 실행한다. 플래그만 수동으로 지워도 Watchdog이 다음 주기(30초)에 시작한다.
 
 ### 프로세스 종료 시 주의
 
-`taskkill /IM node.exe`처럼 이름으로 일괄 종료하지 않는다. 연구실 PC의 모든 Node 프로세스가 죽는다. 항상 `stop-local.ps1`이나 자신이 띄운 PID만 종료한다(개발 중 한 번 발생한 사고이며 피해는 없었다).
+`taskkill /IM node.exe`처럼 이름으로 일괄 종료하지 않는다. 연구실 PC의 모든 Node 프로세스가 죽는다. 항상 `06-stop.ps1`이나 자신이 띄운 PID만(llama-server도 이름이 아니라 `run\llama.pid` + CommandLine 확인으로만) 종료한다(개발 중 한 번 발생한 사고이며 피해는 없었다).
 
 ## 2. Watchdog과 자동 실행
 
 ### Watchdog
 
-`scripts/watchdog.ps1`은 30초마다 llama-server와 Gateway를 확인하고 비정상이면 `start-local.ps1`을 실행한다.
+`deploy/windows/watchdog.ps1`(`scripts/watchdog.ps1`은 호환 래퍼)은 30초마다 llama-server와 Gateway를 확인하고 비정상이면 `05-start.ps1`을 실행한다. 테스트용 매개변수: `-IntervalSec`, `-MaxIterations`, `-YieldRetrySec`(기본 300).
 
 | 상태 | 동작 |
 |---|---|
-| llama-server 없음 | 즉시 `start-local.ps1` |
+| llama-server 없음 | 즉시 `05-start.ps1` |
+| 다른 프로그램이 GPU 사용 중(05-start 종료 코드 3) | 실패로 세지 않고 사유를 로그에 남긴 뒤 300초 간격으로 재시도 |
 | llama-server `/health` 503(적재 중) | 최대 10분 대기, 넘으면 먹통으로 보고 종료 후 재시작 |
 | llama-server 프로세스는 있는데 응답 없음 | 연속 3회(약 90초) 후 종료, 재시작 |
-| Gateway 없음/`/health` 실패 | `start-local.ps1` |
+| Gateway 없음/`/health` 실패 | `05-start.ps1` |
 | `maintenance.flag` 존재 | 아무것도 하지 않고 대기 |
 | 재시작 5회 연속 실패 | `watchdog-gaveup.flag` 기록 후 중단 |
 
@@ -80,8 +81,8 @@ Watchdog이 5번 연속 복구에 실패해 멈춘 상태이다. 자동 복구�
 
 1. 원인 확인: `watchdog.log`의 마지막 줄들, `llama-server.err.log`, `gateway.err.log`. 흔한 원인은 GPU 메모리 부족(다른 프로그램이 VRAM 사용), 모델 파일 문제, `local-gateway/.env` 누락, 포트 충돌이다.
 2. 원인을 고친다.
-3. 수동으로 `powershell -File scripts/start-local.ps1`이 성공(종료 코드 0)하는지 확인한다.
-4. `C:\LocalLLM\logs\watchdog-gaveup.flag`를 삭제한다. Watchdog이 실행 중이면 재개되고, 아니면 Watchdog을 다시 시작한다.
+3. 수동으로 `powershell -File deploy/windows/05-start.ps1`이 성공(종료 코드 0)하는지 확인한다.
+4. `C:\LocalLLM\logs\watchdog-gaveup.flag`를 삭제한다. Watchdog이 실행 중이면 카운터가 리셋되어 재개되고, 아니면 Watchdog을 다시 시작한다.
 
 ### 부팅 시 자동 실행 (관리자, 사용자가 직접)
 
@@ -191,7 +192,7 @@ Render 쪽 집계는 Render 로그 검색에서 `"fallback":true`, `"errorCode":
 
 | 증상 | 먼저 볼 것 |
 |---|---|
-| 평가·검토가 "일시적 이용 불가"(503) | 로컬이 꺼졌고 사용자가 외부 AI 허용에 체크하지 않음. `/health` 확인, `start-local.ps1` |
+| 평가·검토가 "일시적 이용 불가"(503) | 로컬이 꺼졌고 사용자가 외부 AI 허용에 체크하지 않음. `/health` 확인, `05-start.ps1` |
 | 동의했는데도 503 | `GROQ_ENABLED`/`GROQ_PRIVACY_VERIFIED`가 Render에서 `true`인지, 관리자 API에서 groq breaker가 OPEN인지(쿨다운 60초) |
 | 검토 결과 수정본 분량 경고 | 알려진 항목. 수정본이 1,000자 미만으로 나오는 경우가 많다(30건 중 17건). 경고일 뿐 실패가 아님. 프롬프트 재조정 후보 |
 | Gateway 401 | `LOCAL_API_KEY`(Render)와 `GATEWAY_API_KEY`(`local-gateway/.env`)가 다름 |
