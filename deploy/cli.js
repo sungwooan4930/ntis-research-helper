@@ -7,6 +7,7 @@ const { decideGpu } = require('./lib/gpu-guard');
 const { sha256File, checkServiceLoras } = require('./lib/lora-policy');
 const { MIN_BUILD, missingFlags, parseBuild, pickCudaAsset } = require('./lib/llama-capabilities');
 const { evaluateLoraGate, recordGate } = require('./lib/lora-gate');
+const { makeReport, loraStatus, SETUP_TEXT } = require('./lib/report');
 
 // Command dispatcher: each command is (ctx) => exit code. ctx = { args, flags, configPath, out, err }.
 // Later tasks register more commands here (e.g. llama-args with --override '<json>').
@@ -113,10 +114,38 @@ const COMMANDS = {
     ctx.out(JSON.stringify(gate));
     return 0;
   },
+  // report [--report-dir <dir>] [--stage-dir <dir>]: writes migration-report.md into the report folder and stages the REDACTED
+  // bundle files (json/md only) into --stage-dir. Exit 0 ok, 6 refused (a secret/home path survived redaction; nothing staged).
+  report(ctx) {
+    const r = makeReport({
+      configPath: ctx.configPath,
+      reportDir: typeof ctx.flags['report-dir'] === 'string' ? ctx.flags['report-dir'] : undefined,
+      stageDir: typeof ctx.flags['stage-dir'] === 'string' ? ctx.flags['stage-dir'] : undefined,
+    });
+    ctx.out(JSON.stringify(r));
+    if (!r.ok) ctx.err(`BUNDLE_REFUSED: ${r.findings.map((f) => `${f.file}:${f.kind}`).join(', ')}`);
+    return r.ok ? 0 : 6;
+  },
+  // lora-status: service LoRAs of the config vs the Korean fix LoRA hash -> { count, configured[], koreanConfigured, message? }.
+  'lora-status'(ctx) {
+    const config = loadLocalConfig(ctx.configPath);
+    const entries = (config.serviceLoras || []).map((p) => ({ name: path.win32.basename(String(p)), sha256: sha256File(p) }));
+    const st = loraStatus(entries);
+    if (!st.koreanConfigured) st.message = SETUP_TEXT['lora-missing'];
+    ctx.out(JSON.stringify(st));
+    return 0;
+  },
+  // setup-text <key>: Korean user-facing text for setup.ps1 (PowerShell sources stay ASCII).
+  'setup-text'(ctx) {
+    const key = ctx.args[0];
+    if (!Object.prototype.hasOwnProperty.call(SETUP_TEXT, key)) throw new ConfigError('USAGE', `setup-text <${Object.keys(SETUP_TEXT).join('|')}>`);
+    ctx.out(SETUP_TEXT[key]);
+    return 0;
+  },
 };
 
 // Flags taking a value; everything else starting with -- is boolean.
-const VALUE_FLAGS = new Set(['config', 'override', 'result', 'without', 'skipped', 'applied']);
+const VALUE_FLAGS = new Set(['config', 'override', 'result', 'without', 'skipped', 'applied', 'report-dir', 'stage-dir']);
 
 function parseArgs(argv) {
   const args = [];
