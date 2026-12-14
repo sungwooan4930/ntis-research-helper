@@ -172,6 +172,7 @@ try {
     if ($loras.Count -eq 0) { $skipReason = 'no service LoRA' }
     elseif (-not $own) { $skipReason = 'service was already running: the gate must restart llama-server without the LoRA, which is only done on a stack this script started' }
     elseif (-not $withLoraVerified) { $skipReason = 'with-LoRA run not verified: the llama-server CommandLine did not contain --lora and the configured LoRA' }
+    elseif ($res.PSObject.Properties['truncated'] -and $res.truncated) { $skipReason = 'with-LoRA run truncated' }
     elseif (-not $hasQuality) { $skipReason = 'the quality run with the LoRA produced no data' }
     elseif (($cap - ((Get-Date) - $t0).TotalMinutes) -lt 2) { $skipReason = "time cap (-MaxMinutes $cap) reached before the no-LoRA baseline" }
 

@@ -45,6 +45,7 @@ const crypto = require('node:crypto');
 const { spawn, execFile } = require('node:child_process');
 const { TASKS } = require('../lib/ai/tasks');
 const { validateOutput } = require('../lib/ai/validator');
+const { cloudFallbackVerdict } = require('../deploy/lib/cloud-verdict');
 const { parseCliArgs, loadRunContext, tsStamp, writeJsonAtomic } = require('../deploy/lib/run-context');
 
 const ROOT = path.join(__dirname, '..');
@@ -662,10 +663,20 @@ async function qualityset(flags) {
   if (!(await stackUp())) throw new Error('스택이 실행 중이 아닙니다');
   DEADLINE = Date.now() + (Number(flags['max-minutes']) || (quick ? 18 : 90)) * 60000;
   const idxs = quick ? quickIdx() : fixtures.map((_, i) => i);
+  const file = typeof flags.out === 'string' ? path.resolve(flags.out) : defaultOut('qualityset');
+  // 하드 상한: 요청이 멈춰도 자식 server.js를 종료하고 부분 결과(truncated:true)를 저장한다
+  const hard = setTimeout(() => {
+    try {
+      writeJsonAtomic(file, { schemaVersion: 1, startedAt, finishedAt: new Date().toISOString(), ...CTX.meta, quality: { quick, cases: idxs.length, truncated: true, error: 'hard time cap' } });
+      console.log('hard time cap hit; partial results saved');
+    } finally {
+      for (const c of children) { try { c.child.kill(); } catch { /* 이미 종료 */ } }
+      process.exit(1);
+    }
+  }, (Number(flags['max-minutes']) || (quick ? 18 : 90)) * 60000 + 240000);
   const srv = await startServer('quality-set');
   let q;
-  try { q = await runQ1(srv, idxs); } finally { await stopServer(srv); }
-  const file = typeof flags.out === 'string' ? path.resolve(flags.out) : defaultOut('qualityset');
+  try { q = await runQ1(srv, idxs); } finally { await stopServer(srv); clearTimeout(hard); }
   writeJsonAtomic(file, { schemaVersion: 1, startedAt, finishedAt: new Date().toISOString(), ...CTX.meta, quality: { quick, cases: idxs.length, truncated: overDeadline(), ...q.summary } });
   console.log(`saved ${file}`);
 }
@@ -716,15 +727,15 @@ async function suite(flags) {
       abortReleasesSlot: abortStates.some((s) => s === null) ? null : abortStates.every((s) => s === true),
       logNoLeak: state('leak') === true,
       qualityOk: qualityOkVal,
-      // 미검증(unverified) 기록이 하나라도 있으면 판정하지 않는다(null + skipped 사유)
-    cloudFallback: cloudRan.length && !cloudRan.some((r) => r.status === UNV) ? (cloudRan.every((r) => r.status !== FAIL) && cloudRan.some((r) => r.status === PASS)) : null,
+      // FAIL이 있으면 false, 아니면 미검증(unverified)이 있을 때 null(+ skipped 사유), 아니면 실측 결과 (deploy/lib/cloud-verdict.js)
+      cloudFallback: cloudFallbackVerdict(cloudRan),
     };
     const skipped = [];
     for (const r of results.filter((x) => x.status === SKIP)) {
       const check = r.key.startsWith('abort') ? 'abortReleasesSlot' : r.key.startsWith('cloud') ? 'cloudFallback' : r.key;
       if (!skipped.some((x) => x.check === check)) skipped.push({ check, reason: r.evidence.reason });
     }
-    if (cloudRan.some((r) => r.status === UNV)) skipped.push({ check: 'cloudFallback', reason: `unverified cloud scenario(s): ${cloudRan.filter((r) => r.status === UNV).map((r) => r.key).join(', ')} (could not be confirmed, so no verdict)` });
+    if (!cloudRan.some((r) => r.status === FAIL) && cloudRan.some((r) => r.status === UNV)) skipped.push({ check: 'cloudFallback', reason: `unverified cloud scenario(s): ${cloudRan.filter((r) => r.status === UNV).map((r) => r.key).join(', ')} (could not be confirmed, so no verdict)` });
     const truncated = overDeadline();
     const required = ['gatewayAuth', 'unauthBlocked', 'outputValid'].every((k) => checks[k] === true);
     const passed = !truncated && required && Object.values(checks).every((v) => v === null || v === true);

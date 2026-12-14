@@ -76,7 +76,7 @@ const COMMANDS = {
     return r.ok ? 0 : 4;
   },
   // lora-gate --result <test-results.json> (--without <quality.json> | --skipped <reason> | --applied true|false): records `loraGate` in the
-  // results file and prints it. With --without, both sides are quality.gate = { evaluation, review } (per-task counts). --quick-gate marks the verdict non-authoritative. Exit 0 (the verdict is in the JSON).
+  // results file and prints it. With --without, both sides are quality.gate = { evaluation, review } (per-task counts). --quick marks the verdict non-authoritative. Exit 0 (the verdict is in the JSON).
   'lora-gate'(ctx) {
     const fs = require('node:fs');
     const readJson = (f, what) => {
