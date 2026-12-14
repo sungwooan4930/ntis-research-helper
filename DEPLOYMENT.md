@@ -1,6 +1,6 @@
 # 배포 가이드 (Render)
 
-이 문서는 `feat/llm-infra-v1` 브랜치(LLM 인프라 v1)를 Render에 배포·전환·롤백하는 절차를 다룬다. 비밀키 값은 어디에도 적지 않았고, 대시보드에만 입력한다. 보안 정책은 [SECURITY.md](SECURITY.md), 운영 절차는 [docs/OPERATIONS.md](docs/OPERATIONS.md)를 본다.
+이 문서는 `feat/llm-infra-v1` 브랜치(LLM 인프라 v1)를 Render에 배포·전환·롤백하는 절차를 다룬다. 로컬 AI 서버는 **개인 PC**에서 운영한다(설치·운영은 [START-HERE.md](START-HERE.md)). 연구실 PC는 개발·검증 전용이며 서비스·터널을 운영하지 않는다. 비밀키 값은 어디에도 적지 않았고, 대시보드에만 입력한다. 보안 정책은 [SECURITY.md](SECURITY.md), 운영 절차는 [docs/OPERATIONS.md](docs/OPERATIONS.md)를 본다.
 
 ## 0. 먼저 읽을 것: 지금 이 브랜치를 배포하면 어떻게 되는가
 
@@ -21,8 +21,8 @@
 
 권장은 A.
 
-- **A. 배포 보류(권장).** Cloudflare Tunnel(기관 승인과 도메인 필요, [docs/CLOUDFLARE.md](docs/CLOUDFLARE.md))이 준비될 때까지 `main` 머지·배포를 미룬다. 현재 운영은 `3006c0a`로 유지된다.
-- **B. 지금 배포.** `GROQ_PRIVACY_VERIFIED=true`(Groq ZDR은 2026-12-14에 사용자가 콘솔에서 켬)로 배포하고, 화면에 "현재 연구실 AI 서버 미연결, 평가·검토는 외부 AI 허용에 체크한 경우에만 가능"이라는 안내를 분명히 띄운다. 이 UI 안내 문구는 아직 구현되어 있지 않다(체크박스 문구만 있음). 이 경우 필요한 작업이 남는다.
+- **A. 배포 보류(권장).** 개인 PC 이전과 Cloudflare Tunnel(연구실 승인과 도메인 필요, [docs/CLOUDFLARE.md](docs/CLOUDFLARE.md))이 준비될 때까지 `main` 머지·배포를 미룬다. 현재 운영은 `3006c0a`로 유지된다.
+- **B. 지금 배포.** `GROQ_PRIVACY_VERIFIED=true`(Groq ZDR은 2026-12-14에 사용자가 콘솔에서 켬)로 배포하고, 화면에 "현재 AI 서버 미연결, 평가·검토는 외부 AI 허용에 체크한 경우에만 가능"이라는 안내를 분명히 띄운다. 이 UI 안내 문구는 아직 구현되어 있지 않다(체크박스 문구만 있음). 이 경우 필요한 작업이 남는다.
 
 ## 1. Render 환경변수
 
@@ -36,7 +36,7 @@
 | `AI_ENABLED` | `true` | | `false`면 모든 AI 기능 503 |
 | `AI_FREE_ONLY` | `true` | | 표시용(코드는 읽지 않음). 유료 모델 차단은 환경변수와 무관하게 코드에 고정(`ALLOW_PAID_MODELS=false`)되어, 가격이 0이 아닌 OpenRouter 모델은 `PAID_MODEL`로 비활성된다 |
 | `AI_DEFAULT_PRIVACY_MODE` | `local_only` | | 평가·검토 기본은 로컬 전용 |
-| `LOCAL_ENABLED` | `false` | | Tunnel 연결 확인 후에만 `true` |
+| `LOCAL_ENABLED` | `false` | | 개인 PC의 Tunnel 연결과 무인증 차단 확인 후에만 `true` |
 | `LOCAL_API_URL` | `https://ai-api.example.com` | | Tunnel 공개 호스트 이름. 실제 도메인으로 교체 |
 | `LOCAL_API_KEY` | (대시보드) | 예 | Gateway API Key (`local-gateway/.env`의 `GATEWAY_API_KEY`와 같은 값) |
 | `CF_ACCESS_CLIENT_ID` | (대시보드) | 예 | Cloudflare Service Token ID |
@@ -72,12 +72,12 @@
 
 각 단계 사이에 `GET /api/admin/ai-status`(Bearer `ADMIN_TOKEN`)와 로그로 상태를 확인한다. 상태 확인 방법은 [OPERATIONS.md](docs/OPERATIONS.md) 5절.
 
-1. **로컬에서 확인(완료).** 연구실 PC에서 `scripts/start-local.ps1`, `node scripts/check-providers.js`, `npm test`. 결과는 [docs/benchmarks/](docs/benchmarks/)와 [최종 보고서](docs/superpowers/reports/2026-12-14-llm-infra-report.md).
+1. **연구실에서 확인(완료).** 개발용 연구실 PC에서 `npm test`와 로컬 서비스 검증(`deploy/windows/*`, `node scripts/check-providers.js`). 개인 PC 이전 후 같은 검증은 개인 PC에서 `setup.cmd`로 다시 한다(개인 PC 실측 대기). 결과는 [docs/benchmarks/](docs/benchmarks/)와 [최종 보고서](docs/superpowers/reports/2026-12-14-llm-infra-report.md).
 2. **클라우드 전용으로 배포(Tunnel 전).** 0절의 결정 B를 택한 경우에만. `LOCAL_ENABLED=false`, `GROQ_ENABLED=true`, `GROQ_PRIVACY_VERIFIED=true`, `OPENROUTER_ENABLED=true`(키워드), `OPENROUTER_PRIVACY_VERIFIED=false`. 배포 후 키워드, 동의 체크한 평가, 동의 없는 평가(503이어야 함)를 각각 확인한다.
-3. **Tunnel 준비.** [docs/CLOUDFLARE.md](docs/CLOUDFLARE.md)의 14단계. Render에는 아직 반영하지 않는다.
+3. **개인 PC 준비와 Tunnel 준비.** 개인 PC에서 [START-HERE.md](START-HERE.md)의 `setup.cmd`를 끝내고 보고서 번들을 연구실에서 검토·승인한다. 그 뒤 [docs/CLOUDFLARE.md](docs/CLOUDFLARE.md)의 14단계(개인 PC의 `deploy\windows\enable-tunnel.ps1`)를 따른다. Render에는 아직 반영하지 않는다.
 4. **합성 데이터로 연결 확인.** 무인증 요청이 차단되는지, Service Token + Gateway 키로는 통과하는지 먼저 확인한다.
 5. **Local 활성화.** `LOCAL_API_URL`, `LOCAL_API_KEY`, `CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET`을 입력하고 `LOCAL_ENABLED=true`. 관리자 API에서 `local`이 enabled, breaker CLOSED인지 확인한다.
-6. **관찰.** 로컬 PC를 꺼 보아 폴백 동작(동의 없으면 503, 동의 있으면 Groq)을 확인하고 다시 켠다. 며칠은 로그의 `fallback`, `errorCode`를 본다.
+6. **관찰.** 개인 PC를 꺼(또는 GPU를 쓰는 프로그램을 켜 서비스를 양보시켜) 폴백 동작(동의 없으면 503, 동의 있으면 Groq)을 확인하고 다시 켠다. 며칠은 로그의 `fallback`, `errorCode`를 본다.
 
 ## 4. 롤백 절차
 
@@ -97,7 +97,7 @@
 3. 새 브랜치용 변수(`LOCAL_*`, `CF_ACCESS_*`, `GROQ_ENABLED`, `AI_*` 등)는 남겨 둬도 이전 버전이 읽지 않는다. 정리하려면 롤백이 안정된 뒤에 지운다.
 4. 롤백 후 `https://<앱>.onrender.com`에서 키워드, 평가를 확인한다.
 
-참고: 롤백 중에도 연구실 PC의 Gateway는 계속 켜 둘 필요가 없다. Tunnel이 있다면 `cloudflared`와 Access 정책은 그대로 두거나 중지한다.
+참고: 롤백 중에도 개인 PC의 Gateway는 계속 켜 둘 필요가 없다(`deploy\windows\06-stop.ps1`). Tunnel이 있다면 `cloudflared`와 Access 정책은 그대로 두거나 `deploy\windows\enable-tunnel.ps1 -Disable`로 중지한다. 이전 완료 전에는 현재 운영 서비스(`3006c0a`)를 중단하지 않는다.
 
 ## 5. NTIS API와 Render outbound IP
 

@@ -40,3 +40,24 @@ test('cli: --config honored and config --json includes effective', () => {
   assert.strictEqual(j.effective.ctx, 65536);
   assert.strictEqual(j.effective.parallel, null);
 });
+
+test('cli: tunnel-gate exits 4 and lists the missing items (no results, no token file)', () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ntis-tgcli-'));
+  const p = path.join(dataDir, 'local.json');
+  fs.writeFileSync(p, JSON.stringify({
+    version: 1, dataDir, profile: 'lab-rtx3060-12g',
+    llamaServerPath: 'C:\\l.exe', modelPath: 'C:\\m.gguf', servicePorts: { llama: 9931, gateway: 8081 },
+  }));
+  try {
+    const r = run(['tunnel-gate', '--config', p]);
+    assert.strictEqual(r.code, 4);
+    const j = JSON.parse(r.out);
+    assert.strictEqual(j.ok, false);
+    assert.deepStrictEqual(j.missing, ['벤치마크 결과 없음', '테스트 결과 없음', 'cloudflared 토큰 파일 없음']);
+    assert.match(j.tokenFile, /cloudflared-token\.txt$/);
+    assert.strictEqual(run(['tunnel-text', 'confirm']).code, 0);
+    assert.strictEqual(run(['tunnel-text', 'bogus']).code, 2);
+  } finally {
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});

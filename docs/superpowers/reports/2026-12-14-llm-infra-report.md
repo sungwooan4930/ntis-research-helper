@@ -6,6 +6,7 @@
 
 - 이전: 서버가 Ollama·Groq·Gemini·OpenRouter를 `lib/llm.js` 한 곳에서 순서대로 호출. 개인정보 구분 없음.
 - 현재: `lib/ai` 오케스트레이터가 작업(평가·검토·키워드)과 개인정보 모드에 따라 제공자를 고르고, 로컬 Gateway를 거친 연구실 Qwen4-35B-A3B를 우선 사용한다. 평가·검토는 사용자 동의 + 검증된 클라우드(현재 Groq)일 때만 외부로 폴백한다. 출력은 JSON 스키마로 검증하고, 서킷 브레이커와 전역 동시성 제한이 있으며, 로그에는 메타데이터만 남는다.
+- **운영 위치 변경:** 실제 서비스용 로컬 AI 서버는 개인 PC로 옮긴다([10절](#10-개인-pc-이전)). 아래 1~9절의 "연구실 PC"는 이전 전 개발·검증 환경에서 한 일이다.
 - **Cloudflare Tunnel은 활성화되지 않았다.** 따라서 이 브랜치의 로컬 경로는 연구실 PC 안에서만 검증됐고, Render에서 로컬을 쓰는 구성은 실제로 시험하지 못했다.
 
 ## 2. 변경 파일
@@ -110,3 +111,48 @@ Task 9 구현 중 구현자가 멈춘 테스트를 정리하려고 `taskkill /IM
 | 자동 실행 | 관리자 PowerShell에서 `install-autostart.ps1` 실행, 재부팅, 로그인 전 GPU 접근 확인 |
 | 계정 | Groq 키 재발급 시 ZDR 재확인. OpenRouter는 변경 없음 |
 | UI | (선택) 클라우드 허용 안내 문구, 검토 분량 프롬프트 재조정 |
+
+## 10. 개인 PC 이전
+
+계획: `docs/superpowers/plans/2026-12-14-personal-pc-migration.md`, 설계: [개인 PC 이전 설계](../specs/2026-12-14-personal-pc-migration-design.md). 대학 네트워크와 연구실 자산 사용 문제로 실제 서비스용 로컬 AI 서버를 개인 PC(RTX 3070 8GB, RAM 16GB, Windows 11)로 옮긴다. 연구실 PC는 개발·검증 전용이며 서비스, 터널, SSH, VPN, 원격접속을 운영하지 않는다. 이 절의 모든 "검증"은 연구실 PC에서 한 것이고 **개인 PC에서는 아직 아무것도 실행하지 않았다.**
+
+### 10.1 만든 것 (Task 1~11)
+
+| Task | 산출물 |
+|---:|---|
+| 1 | PC별 설정(`config/local.json`, gitignore)과 하드웨어 프로필(`lab-rtx3060-12g`, `personal-rtx3070-8g`) |
+| 2 | llama-server 인자 생성, 서비스 LoRA 정책(허용 목록 = 한국어 LoRA sha256 하나) |
+| 3 | `05-start`, `06-stop`, `watchdog`: 설정 기반 시작·중지, GPU 양보(남의 프로세스는 종료하지 않음), 5분 재시도 |
+| 4 | Gateway의 실제 컨텍스트 기반 입력 한도와 안내 문구(`INPUT_TOO_LONG`) |
+| 5 | `00-diagnose`: 하드웨어·모델·llama.cpp 탐색(읽기만), 민감정보 가림(redact) |
+| 6 | `01-install`, `02-configure`: 의존성, 기존 모델·llama.cpp 연결, 필요 시 공식 릴리스 설치(승인 후) |
+| 7 | `03-optimize`: 컨텍스트 16K 우선 단계적 탐색, 중단 후 재개 |
+| 8 | `04-benchmark`, `07-test`: 설정 기반 벤치마크·통합 테스트, 한국어 LoRA 품질 게이트 |
+| 9 | `make-report`, `setup`(`setup.cmd`): 보고서와 비밀 제외 번들 ZIP, 단계별 재시작 |
+| 10 | `08-update`(검증 태그, 자동 롤백), `10-rollback`, `09-autostart`(로그온 시), `make-package` |
+| 11 | `enable-tunnel`과 외부 연결 게이트(`deploy/lib/tunnel-gate.js`), `START-HERE.md`, 운영 문서 개인 PC 기준 갱신 |
+
+### 10.2 연구실에서 검증한 것
+
+별도 데이터 폴더(`D:\NTISHelper-labtest`)와 lab 프로필로 개인 PC용 스크립트를 실제로 실행했다. 기존 `C:\LocalLLM` 개인 채팅 환경은 바꾸지 않았다.
+
+- 진단, 설정 파일 검증, 짧은 최적화(`-Quick`), 벤치마크, 통합 테스트, 보고서·번들 생성이 연구실 GPU(RTX 3060 12GB)에서 끝까지 동작했다. 번들 ZIP에는 비밀·로그·원본 진단·설정 파일이 없고(json, md만), 홈 경로가 남으면 생성을 거부한다.
+- 업데이트와 롤백 리허설: 태그 기반 업데이트, 테스트 실패 시 자동 롤백, ZIP 설치본의 git 전환과 되돌리기, 사용자 파일 보존, 서비스 복원, 다른 드라이브 간 이동 경로.
+- GPU 양보(다른 llama-server가 있으면 시작 거부)와 watchdog 자동 복구(llama-server를 종료하면 재시작).
+- 비밀 제외 패키지: 가짜 키 파일을 심으면 패키지가 거부된다.
+- 외부 연결 게이트: 연구실 labtest 설정에서 `enable-tunnel.ps1`을 실행하면 토큰 파일이 없어 `cloudflared 토큰 파일 없음`을 출력하고 종료 코드 4로 끝난다. 이 과정에서 cloudflared 설치, 서비스 명령, 토큰 파일 생성은 하지 않았다. 게이트 로직은 단위 테스트로 확인했다(7일 초과, 건너뜀 `null`은 통과 아님 등).
+- `npm test` 전체 통과.
+
+연구실에서는 8GB VRAM 환경을 재현하지 않았다. 연구실의 속도·메모리 수치(위 4절 등)는 RTX 3060 12GB에서의 값이며 개인 PC에 적용하지 않는다.
+
+### 10.3 남은 일 (개인 PC에서 해야 확인되는 것)
+
+| 항목 | 상태 |
+|---|---|
+| 개인 PC에서 `setup.cmd` 실행(한국어 LoRA 복사 후) | 개인 PC 실측 대기 |
+| 보고서 번들(`reports\<ts>-bundle.zip`)을 연구실로 가져와 검토, 설정·코드 개선, 태그 | 대기 |
+| 16K 컨텍스트가 8GB에서 가능한지, 지연 목표 충족 여부 | 개인 PC 실측 대기 |
+| 한국어 LoRA 적용 후 한자 혼입 0건, 스키마 성공률 | 개인 PC 실측 대기 |
+| 로그온 자동 시작(`09-autostart`) 동작 | 개인 PC 실측 대기 |
+| Cloudflare 터널 승인과 연결(`enable-tunnel`), 13단계 무인증 차단 테스트, Render `LOCAL_ENABLED` | 연구실 승인 대기. 승인 전에는 실행하지 않는다 |
+| `main` 머지, Render 변경 | 별도 사용자 승인. 이전이 끝나기 전에는 현재 운영(`3006c0a`)을 중단하지 않는다 |

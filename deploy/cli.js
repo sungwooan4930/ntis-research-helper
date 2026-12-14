@@ -8,6 +8,7 @@ const { sha256File, checkServiceLoras } = require('./lib/lora-policy');
 const { MIN_BUILD, missingFlags, parseBuild, pickCudaAsset } = require('./lib/llama-capabilities');
 const { evaluateLoraGate, recordGate } = require('./lib/lora-gate');
 const { makeReport, loraStatus, SETUP_TEXT } = require('./lib/report');
+const { checkTunnelGate, findLatestResults, TOKEN_FILE_NAME, TUNNEL_TEXT } = require('./lib/tunnel-gate');
 
 // Command dispatcher: each command is (ctx) => exit code. ctx = { args, flags, configPath, out, err }.
 // Later tasks register more commands here (e.g. llama-args with --override '<json>').
@@ -140,6 +141,30 @@ const COMMANDS = {
     const key = ctx.args[0];
     if (!Object.prototype.hasOwnProperty.call(SETUP_TEXT, key)) throw new ConfigError('USAGE', `setup-text <${Object.keys(SETUP_TEXT).join('|')}>`);
     ctx.out(SETUP_TEXT[key]);
+    return 0;
+  },
+  // tunnel-gate: latest results under <dataDir>\reports vs the token file <secretsDir>\cloudflared-token.txt -> {ok, missing[], tokenFile}.
+  // Exit 0 gate passed, 4 not passed. The token itself is never read here (only its presence).
+  'tunnel-gate'(ctx) {
+    const fs = require('node:fs');
+    const resolved = resolveConfig(loadLocalConfig(ctx.configPath));
+    const latest = findLatestResults(path.win32.join(resolved.dataDir, 'reports'));
+    const tokenFile = path.win32.join(resolved.secretsDir, TOKEN_FILE_NAME);
+    let present = false;
+    try {
+      present = fs.statSync(tokenFile).isFile() && fs.statSync(tokenFile).size > 0;
+    } catch {
+      present = false;
+    }
+    const r = checkTunnelGate({ benchmark: latest.benchmark, tests: latest.tests, cloudflaredTokenPresent: present });
+    ctx.out(JSON.stringify({ ...r, tokenFile }));
+    return r.ok ? 0 : 4;
+  },
+  // tunnel-text <key>: Korean user-facing text for enable-tunnel.ps1 (PowerShell sources stay ASCII).
+  'tunnel-text'(ctx) {
+    const key = ctx.args[0];
+    if (!Object.prototype.hasOwnProperty.call(TUNNEL_TEXT, key)) throw new ConfigError('USAGE', `tunnel-text <${Object.keys(TUNNEL_TEXT).join('|')}>`);
+    ctx.out(TUNNEL_TEXT[key]);
     return 0;
   },
 };
