@@ -22,7 +22,8 @@
   - Finished steps (done / none) are skipped on re-run. -From <step> skips everything before <step> and re-runs <step> and later.
     -From 02 first re-runs 00 (fresh diagnostics.json) because 02 reads LoRAs/models only from it; 03 then runs again too.
     -From 00 starts a new run folder.
-  - On failure the run stops and prints the exact command to resume. Exit code 3 from a step = GPU in use / optimize running /
+  - On failure the run stops and prints the exact command to resume. Exception (M6): a failed 04 or 07 continues to the report
+    (after a failed 04, 07 is skipped), so the bundle is built; the step stays "failed" and setup exits with that step's code. Exit code 3 from a step = GPU in use / optimize running /
     config missing: close the other GPU program and resume. 03 exit 4 (tier NONE) is not a failure: 04 and 07 are skipped and
     the report is still built (it shows "no serviceable configuration" with the exclusion reasons).
   - Autostart (09) and the tunnel (enable-tunnel) are NOT run; the end only prints guidance.
@@ -113,13 +114,13 @@ function Get-ResumeCommand([string]$Step) {
   return $c
 }
 
-function Stop-Setup([string]$Step, [int]$Code, [string]$Why) {
+function Stop-Setup([string]$Step, [int]$Code, [string]$Why, [switch]$ReportBuilt) {
   Write-Host ''
   Write-Host ("[STOP] step {0}: {1} (exit {2})" -f $Step, $Why, $Code) -ForegroundColor Red
   Write-Host 'Fix the problem shown above, then resume from this step with:' -ForegroundColor Yellow
   Write-Host ('  ' + (Get-ResumeCommand $Step))
   if (Test-Path -LiteralPath (Join-Path $repoRoot 'setup.cmd')) { Write-Host ('  (or from the repo root: .\setup.cmd -From {0})' -f $Step) }
-  if ($Step -ne 'report' -and $Step -ne '00' -and $Step -ne '01' -and $Step -ne '02') {
+  if (-not $ReportBuilt -and $Step -ne 'report' -and $Step -ne '00' -and $Step -ne '01' -and $Step -ne '02') {
     Write-Host 'To build a report from the results collected so far:'
     Write-Host ('  ' + (Get-ResumeCommand 'report'))
   }
@@ -276,6 +277,10 @@ if ($From -eq '02') {
   else { Set-StepRec '00' 'failed' $code0 $started0; Stop-Setup '00' $code0 'failed' }
 }
 $ran = 0
+# M6: a failed 04 or 07 does not stop the run before the report: the evidence bundle is what the lab needs, also (especially)
+# for a failure. The step stays marked failed and setup still exits non-zero with the resume command. After a failed 04 the
+# 07 step is not run (it would start the same stack again for up to 3 hours; -From 04 re-runs 04 and then 07).
+$script:Deferred = $null
 for ($i = $fromIdx; $i -lt $Steps.Count; $i++) {
   $name = $Steps[$i]
   $rec = Get-StepRec $name
@@ -291,6 +296,11 @@ for ($i = $fromIdx; $i -lt $Steps.Count; $i++) {
       Set-StepRec $name 'skipped-none' $null (Get-NowIso)
       continue
     }
+  }
+  if ($name -eq '07' -and $script:Deferred -and $script:Deferred.Step -eq '04') {
+    Write-Host '[SKIP] step 07: not run because 04 failed (resume with -From 04 to run 04 and 07 again); building the report now' -ForegroundColor Yellow
+    Set-StepRec '07' 'skipped-after-04-failure' $null (Get-NowIso)
+    continue
   }
   $started = Get-NowIso
   Write-Host ''
@@ -315,8 +325,14 @@ for ($i = $fromIdx; $i -lt $Steps.Count; $i++) {
     Write-Host '[YIELD] exit 3: the GPU is in use (another llama-server / personal chat server / low free VRAM), another optimize run is active, or the config is missing.' -ForegroundColor Yellow
     Write-Host 'Close the program using the GPU (nothing was stopped for you), then resume.' -ForegroundColor Yellow
     Stop-Setup $name 3 'GPU yield or optimize in progress or config missing'
+  } elseif (($name -eq '04' -or $name -eq '07') -and -not $script:Deferred) {
+    Set-StepRec $name 'failed' $code $started
+    $script:Deferred = @{ Step = $name; Code = $code }
+    Write-Host ("[FAIL] step {0} failed (exit {1}). Continuing to the report so the evidence bundle is still built; setup will end with an error." -f $name, $code) -ForegroundColor Red
+    if ($script:ServicesNote) { Write-Host $script:ServicesNote -ForegroundColor Yellow }
   } else {
     Set-StepRec $name 'failed' $code $started
+    if ($script:Deferred) { Write-Host ("[FAIL] step {0} had failed earlier (exit {1})." -f $script:Deferred.Step, $script:Deferred.Code) -ForegroundColor Red }
     Stop-Setup $name $code 'failed'
   }
 
@@ -356,6 +372,14 @@ if ($ran -eq 0) {
 }
 $zip = Join-Path (Split-Path -Parent ([string]$script:State.reportDir).TrimEnd('\')) ((Split-Path -Leaf ([string]$script:State.reportDir).TrimEnd('\')) + '-bundle.zip')
 $reportRec = Get-StepRec 'report'
+if ($script:Deferred) {
+  if ($reportRec -and [string]$reportRec.status -eq 'done') {
+    Write-Host ("[REPORT] built despite the failed step {0}: bring it to the lab together with the error above." -f $script:Deferred.Step) -ForegroundColor Yellow
+    Write-Host ("Report: {0}" -f (Join-Path ([string]$script:State.reportDir) 'migration-report.md'))
+    if (Test-Path -LiteralPath $zip) { Write-Host ("Bundle: {0}" -f $zip) }
+  }
+  Stop-Setup $script:Deferred.Step $script:Deferred.Code 'failed (the report was built anyway)' -ReportBuilt
+}
 if ($reportRec -and [string]$reportRec.status -eq 'done' -and (Test-Path -LiteralPath $zip)) {
   Write-Host '[DONE] setup finished.' -ForegroundColor Green
   Write-Host ("Report: {0}" -f (Join-Path ([string]$script:State.reportDir) 'migration-report.md'))

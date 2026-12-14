@@ -148,10 +148,10 @@ function selectRecommended(results) {
     const pool = ok.filter((r) => tierOf(r) === tier).sort(byRank);
     if (pool.length) {
       const best = pool[0];
-      return { candidate: best.candidate, tier, unmetTargets: unmetTargets(best), perRequestCtx: best.perRequestCtx };
+      return { candidate: best.candidate, tier, unmetTargets: unmetTargets(best), perRequestCtx: best.perRequestCtx, loadMs: Number.isFinite(best.loadMs) ? best.loadMs : null };
     }
   }
-  return { candidate: null, tier: 'NONE', unmetTargets: ['no-candidate-passed'], perRequestCtx: null };
+  return { candidate: null, tier: 'NONE', unmetTargets: ['no-candidate-passed'], perRequestCtx: null, loadMs: null };
 }
 
 // Fields llama-args --override accepts. Nulls are explicit so a local.json override cannot leak into a candidate.
@@ -332,6 +332,10 @@ function buildRecommendation(state, rec) {
     tier: rec.tier,
     unmetTargets: rec.unmetTargets,
     perRequestCtx: rec.perRequestCtx,
+    // model load time of the recommended candidate: 05-start waits max(180, 2 x this) for llama /health (M5)
+    loadMs: rec.loadMs === undefined ? null : rec.loadMs,
+    // free VRAM 03-optimize saw before its first load, and the yield threshold in force (I4: evidence for minFreeVramMib)
+    gpuAtStart: state.gpuAtStart === undefined ? null : state.gpuAtStart,
     measuredAt: new Date().toISOString(),
     runId: state.runId,
     llamaBuild: nullable(state.llamaBuild),
@@ -379,7 +383,13 @@ async function cli(argv) {
       return out({ candidates: all.filter((c) => !done.has(c.id)), total: all.length });
     }
     case 'begin': { // --config C --model-path M --state-dir D --run-id R [--suffix S] [--quick] [--llama-build B] [--resume]
+      //              [--free-vram-mib N|null] [--min-free-vram-mib N]  (GPU state seen at this start, recorded for the report)
       const suffix = typeof f.suffix === 'string' ? f.suffix : '';
+      const gpuAtStart = f['min-free-vram-mib'] === undefined ? null : {
+        freeVramMib: f['free-vram-mib'] === undefined || f['free-vram-mib'] === 'null' ? null : int(f['free-vram-mib']),
+        minFreeVramMib: int(f['min-free-vram-mib']),
+        at: new Date().toISOString(),
+      };
       const cfg = loadLocalConfig(f.config);
       const ident = {
         modelFile: path.basename(f['model-path']), modelSize: fs.statSync(f['model-path']).size,
@@ -391,14 +401,14 @@ async function cli(argv) {
         if (ex) {
           const why = resumeMismatch(ex, ident);
           if (!why.length) {
-            updateRun(ex.file, { truncated: false });
+            updateRun(ex.file, gpuAtStart ? { truncated: false, gpuAtStart } : { truncated: false });
             return out({ runId: ex.runId, file: ex.file, resumed: true, measured: ex.results.filter((r) => !r.aborted).length, quick: !!ex.quick });
           }
           rejected = { runId: ex.runId, mismatch: why };
         }
       }
       const { file } = createRun(f['state-dir'], {
-        runId: f['run-id'], suffix, quick: !!f.quick, ...ident, samplerIntervalMs: int(f['interval-ms']) || null,
+        runId: f['run-id'], suffix, quick: !!f.quick, ...ident, samplerIntervalMs: int(f['interval-ms']) || null, gpuAtStart,
       });
       return out({ runId: f['run-id'], file, resumed: false, measured: 0, quick: !!f.quick, resumeRejected: rejected });
     }

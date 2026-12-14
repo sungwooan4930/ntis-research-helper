@@ -112,3 +112,51 @@ test('config: unresolvable %VAR% in dataDir throws INVALID', () => {
   const c = loadLocalConfig(tmpConfig(base()));
   assert.throws(() => resolveDataDir(c, {}), (e) => e instanceof ConfigError && e.code === 'INVALID');
 });
+
+// I4: the 7000 MiB yield threshold of the personal profile is an unmeasured estimate; local.json must own a PC-specific value.
+test('config: overrides.minFreeVramMib is accepted and wins over the profile; invalid values rejected', () => {
+  const { resolveConfig, checkOverrides } = require('../../deploy/lib/config');
+  const c = loadLocalConfig(tmpConfig(base({ overrides: { minFreeVramMib: 6000 } })));
+  assert.strictEqual(c.overrides.minFreeVramMib, 6000);
+  assert.strictEqual(loadProfile('personal-rtx3070-8g').minFreeVramMib, 7000);
+  assert.strictEqual(resolveConfig(c).effective.minFreeVramMib, 6000);
+  assert.strictEqual(resolveConfig(loadLocalConfig(tmpConfig(base()))).effective.minFreeVramMib, 7000);
+  for (const bad of [-1, 6000.5, '6000', null]) {
+    assert.throws(() => loadLocalConfig(tmpConfig(base({ overrides: { minFreeVramMib: bad } }))),
+      (e) => e instanceof ConfigError && e.code === 'INVALID' && /minFreeVramMib/.test(e.message), String(bad));
+  }
+  assert.deepStrictEqual(checkOverrides({ minFreeVramMib: 0 }), { minFreeVramMib: 0 });
+});
+
+// M5: 05-start llama /health wait.
+test('config: decideLlamaWaitSec = override > max(180, 2 x measured load) > 300, capped at 540', () => {
+  const { decideLlamaWaitSec } = require('../../deploy/lib/config');
+  assert.deepStrictEqual(decideLlamaWaitSec({}), { sec: 300, source: 'default' });
+  assert.deepStrictEqual(decideLlamaWaitSec({ measuredLoadMs: 30000 }), { sec: 180, source: 'measured', measuredLoadMs: 30000 });
+  assert.deepStrictEqual(decideLlamaWaitSec({ measuredLoadMs: 150500 }), { sec: 301, source: 'measured', measuredLoadMs: 150500 });
+  assert.strictEqual(decideLlamaWaitSec({ measuredLoadMs: 400000 }).sec, 540);
+  assert.deepStrictEqual(decideLlamaWaitSec({ overrideSec: 420, measuredLoadMs: 30000 }), { sec: 420, source: 'override' });
+  const c = loadLocalConfig(tmpConfig(base({ overrides: { llamaWaitSec: 400 } })));
+  assert.strictEqual(c.overrides.llamaWaitSec, 400);
+  for (const bad of [30, 600, 'x']) {
+    assert.throws(() => loadLocalConfig(tmpConfig(base({ overrides: { llamaWaitSec: bad } }))), (e) => e.code === 'INVALID', String(bad));
+  }
+});
+
+test('cli: llama-wait uses the newest recommended-config.json of the same model file', () => {
+  const { main } = require('../../deploy/cli');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ntis-wait-'));
+  try {
+    const cfg = tmpConfig(base({ dataDir: dir }));
+    const run = () => { const o = []; assert.strictEqual(main(['llama-wait', '--config', cfg], { out: (s) => o.push(s), err: () => {} }), 0); return JSON.parse(o[0]); };
+    assert.deepStrictEqual(run(), { sec: 300, source: 'default' });
+    const put = (ts, obj) => { fs.mkdirSync(path.join(dir, 'reports', ts), { recursive: true }); fs.writeFileSync(path.join(dir, 'reports', ts, 'recommended-config.json'), JSON.stringify(obj)); };
+    put('20261215-010000', { modelFile: 'other.gguf', loadMs: 500000 });
+    assert.strictEqual(run().source, 'default');
+    put('20261215-020000', { modelFile: 'model-00001-of-00002.gguf', loadMs: 120000 });
+    assert.deepStrictEqual(run(), { sec: 240, source: 'measured', measuredLoadMs: 120000, from: '20261215-020000' });
+    const cfg2 = tmpConfig(base({ dataDir: dir, overrides: { llamaWaitSec: 500 } }));
+    const o = []; main(['llama-wait', '--config', cfg2], { out: (s) => o.push(s), err: () => {} });
+    assert.deepStrictEqual(JSON.parse(o[0]), { sec: 500, source: 'override' });
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

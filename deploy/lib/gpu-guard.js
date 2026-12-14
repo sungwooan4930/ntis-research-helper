@@ -23,4 +23,19 @@ function decideGpu({ processes = [], servicePids = [], freeVramMib = null, minFr
   return { ok: true, reason: null };
 }
 
-module.exports = { decideGpu, isLlamaServer };
+// Korean yield text for the console / watchdog log (PowerShell sources stay ASCII). LOW_VRAM is about free GPU memory, not
+// about a chat server: it names the measured and required MiB and the local.json override (I4). null when ok.
+function gpuYieldText({ reason, freeVramMib = null, minFreeVramMib = null } = {}) {
+  if (reason === 'FOREIGN_LLAMA') {
+    return '다른 llama-server(개인 채팅 서버 등)가 GPU를 쓰고 있습니다. 개인 채팅 서버(또는 GPU를 쓰는 프로그램)를 먼저 종료하세요.';
+  }
+  if (reason === 'LOW_VRAM') {
+    const free = Number.isFinite(freeVramMib) ? `${freeVramMib} MiB` : '알 수 없음';
+    const need = Number.isFinite(minFreeVramMib) ? `${minFreeVramMib} MiB` : '알 수 없음';
+    return `GPU 여유 메모리가 부족합니다: 현재 ${free}, 필요 ${need}. GPU 메모리를 쓰는 프로그램(게임, 영상, 하드웨어 가속 브라우저 등)을 닫으세요. `
+      + '아무것도 켜 두지 않았는데도 부족하면 config\\local.json의 "overrides"에 "minFreeVramMib"를 현재 값보다 조금 낮게 넣으세요(START-HERE "문제 해결" 참고).';
+  }
+  return null;
+}
+
+module.exports = { decideGpu, isLlamaServer, gpuYieldText };

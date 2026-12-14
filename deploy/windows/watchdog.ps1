@@ -54,10 +54,13 @@ function Invoke-Restart([string]$Reason) {
   if ($code -eq 0) { $script:fails = 0; $script:yieldUntil = $null; Write-Log '복구 성공 / recovered' }
   elseif ($code -eq 3) {
     # GPU 양보: 실패 카운트 제외, 재시도 간격만 늘림
-    $why = 'GPU 사용 중'
-    try { $g = Test-GpuAvailable -Config $cfg; if (-not $g.ok) { $why = $g.reason } } catch { }
+    # LOW_VRAM names free / required MiB and the overrides.minFreeVramMib setting (I4); the chat-server hint is for FOREIGN_LLAMA only
+    $why = 'GPU in use or optimize running'
+    $hint = $null
+    try { $g = Test-GpuAvailable -Config $cfg; if (-not $g.ok) { $why = Format-NtisGpuReason -Gpu $g -Config $cfg; $hint = $g.message } } catch { }
     $script:yieldUntil = (Get-Date).AddSeconds($YieldRetrySec)
-    Write-Log "GPU 양보 ($why): 다른 프로그램이 GPU 사용 중, ${YieldRetrySec}초 후 재시도 / yielding GPU, retry in ${YieldRetrySec}s"
+    Write-Log "GPU yield ($why): retry in ${YieldRetrySec}s"
+    if ($hint) { Write-Log $hint }
   } else {
     $script:fails++
     Write-Log "복구 실패 $($script:fails)/$MaxFail / restart failed"
@@ -82,6 +85,7 @@ $hang = 0
 $loadingSince = $null
 $gaveUpLogged = $false
 $yieldUntil = $null
+$optimizeLogged = $false
 $iter = 0
 # 단일 실행 보장: 다른 살아있는 watchdog.ps1이 있으면 종료
 $wdPidFile = Join-Path (Get-RunDir $cfg) 'watchdog.pid'
@@ -110,7 +114,12 @@ while ($true) {
     } elseif (Test-Path $FlagFile) {
       # 점검 모드: 대기만 (카운터 초기화)
       $hang = 0; $loadingSince = $null; $yieldUntil = $null
+    } elseif ((Test-Path -LiteralPath (Get-OptimizeMarkerPath $cfg)) -and (Test-OptimizeActive -Config $cfg)) {
+      # M4: 03-optimize owns llama.pid / gateway.pid for its candidates: no health check, no hung-kill, no restart while it runs
+      $hang = 0; $loadingSince = $null; $yieldUntil = $null
+      if (-not $optimizeLogged) { Write-Log 'optimize in progress (03-optimize): watchdog idle until it finishes'; $optimizeLogged = $true }
     } else {
+      if ($optimizeLogged) { Write-Log 'optimize finished: watchdog resumes'; $optimizeLogged = $false }
       $state = Get-LlamaState
       switch ($state) {
         'ok' {

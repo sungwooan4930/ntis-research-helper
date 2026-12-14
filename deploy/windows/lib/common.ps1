@@ -2,6 +2,11 @@
 # PowerShell 5.1. All paths and ports come from config/local.json via the Node CLI.
 $script:RepoRoot = if ($env:NTIS_REPO_ROOT) { (Resolve-Path -LiteralPath $env:NTIS_REPO_ROOT).Path } else { (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path }   # NTIS_REPO_ROOT: 10-rollback runs from a pre-update snapshot of the scripts
 $script:DefaultConfigPath = Join-Path $script:RepoRoot 'config\local.json'
+# UTF-8 console output (I5): node prints UTF-8 and "& node ... | Out-Host" decodes it with [Console]::OutputEncoding (the OEM code
+# page by default, which garbles Korean). Child PowerShell scripts started by Invoke-NtisChildScript load this file too, so their
+# redirected stdout is UTF-8 as well. Kept for the session (the scripts run in their own powershell.exe).
+try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch { }
+$OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $script:CliJs = Join-Path $script:RepoRoot 'deploy\cli.js'
 
 function Get-DefaultConfigPath { return $script:DefaultConfigPath }
@@ -80,6 +85,12 @@ function Write-NtisLog {
   Write-Host $line
 }
 
+# Normalized absolute path for comparisons ('/' vs '\', '..', '.' segments); the input unchanged when it cannot be normalized.
+function ConvertTo-NtisFullPath([string]$Path) {
+  if (-not $Path) { return $Path }
+  try { return [IO.Path]::GetFullPath($Path) } catch { return $Path }
+}
+
 # One PID verified against the role's expected image / CommandLine. Returns the Process or $null. Never looks anything up by name.
 function Get-VerifiedProcess {
   param([Parameter(Mandatory)][ValidateSet('llama', 'gateway', 'watchdog')][string]$Role, [Parameter(Mandatory)][int]$Id, [Parameter(Mandatory)]$Config)
@@ -91,7 +102,7 @@ function Get-VerifiedProcess {
     $okProc = ($cim.Name -eq 'llama-server.exe') -and ($cim.CommandLine -match '--api-key-file') -and
       ($cim.CommandLine -match ('--port\s+' + [int]$Config.servicePorts.llama + '(\s|$)'))
     if ($okProc -and $cim.ExecutablePath) {
-      $okProc = [string]::Equals($cim.ExecutablePath, $Config.llamaServerPath, [StringComparison]::OrdinalIgnoreCase)
+      $okProc = [string]::Equals((ConvertTo-NtisFullPath $cim.ExecutablePath), (ConvertTo-NtisFullPath $Config.llamaServerPath), [StringComparison]::OrdinalIgnoreCase)
     }
   } elseif ($Role -eq 'watchdog') {
     # watchdog.ps1 started by 05-start with this same config path (a watchdog of another config is not ours to stop)
@@ -268,16 +279,29 @@ function Test-GpuAvailable {
   $r = Invoke-NtisCli -CliArgs @('gpu-check') -StdIn $payload
   if ($r.Code -ne 0 -and $r.Code -ne 4) { throw "gpu-check 실패 (exit $($r.Code)): $($r.Err)" }
   $d = $r.Out | ConvertFrom-Json
-  return @{ ok = [bool]$d.ok; reason = $d.reason; freeVramMib = $free }
+  $msg = $null; if ($d.PSObject.Properties['message']) { $msg = $d.message }
+  return @{ ok = [bool]$d.ok; reason = $d.reason; freeVramMib = $free; minFreeVramMib = [int]$Config.effective.minFreeVramMib; message = $msg }
 }
 
-# GPU yield (exit 3) message shared by 05-start and 03-optimize. $Gpu = Test-GpuAvailable result.
+# One-line ASCII yield reason (watchdog log, setup): LOW_VRAM names free and required MiB and the local.json override.
+function Format-NtisGpuReason {
+  param([Parameter(Mandatory)]$Gpu, [Parameter(Mandatory)]$Config)
+  if ($Gpu.reason -eq 'LOW_VRAM') {
+    $free = if ($null -ne $Gpu.freeVramMib) { "$($Gpu.freeVramMib)" } else { 'unknown' }
+    return ('LOW_VRAM: free GPU memory {0} MiB < required {1} MiB (set "minFreeVramMib" under "overrides" in {2} to change the threshold)' -f $free, [int]$Config.effective.minFreeVramMib, $Config.ConfigPath)
+  }
+  if ($Gpu.reason -eq 'FOREIGN_LLAMA') { return 'FOREIGN_LLAMA: another llama-server (e.g. a personal chat server) is running' }
+  return "$($Gpu.reason)"
+}
+
+# GPU yield (exit 3) message shared by 05-start, 03-optimize and 08-update. $Gpu = Test-GpuAvailable result.
+# FOREIGN_LLAMA: close the other llama-server. LOW_VRAM: free vs required MiB and the override, never "close the chat server" (I4).
 function Write-GpuYieldMessage {
   param([Parameter(Mandatory)]$Gpu, [Parameter(Mandatory)]$Config)
-  $cfg = $Config
-  $why = if ($gpu.reason -eq 'FOREIGN_LLAMA') { '다른 llama-server(개인 채팅 서버 등)가 실행 중' } else { "GPU 여유 메모리 부족 ($($gpu.freeVramMib) MiB < $($cfg.effective.minFreeVramMib) MiB)" }
-  Write-Host "[YIELD] GPU 양보 ($($gpu.reason)): $why / GPU in use, not starting" -ForegroundColor Yellow
-  Write-Host '개인 채팅 서버(또는 GPU를 쓰는 프로그램)를 먼저 종료하세요.' -ForegroundColor Yellow
+  Write-Host "[YIELD] GPU in use, not starting. $(Format-NtisGpuReason -Gpu $Gpu -Config $Config)" -ForegroundColor Yellow
+  if ($Gpu.reason -eq 'FOREIGN_LLAMA') { Write-Host '        Close the personal chat server (or the program using the GPU) first.' -ForegroundColor Yellow }
+  elseif ($Gpu.reason -eq 'LOW_VRAM') { Write-Host '        Close programs that use GPU memory. If it stays low with nothing open, lower the threshold (START-HERE troubleshooting).' -ForegroundColor Yellow }
+  if ($Gpu.message) { Write-Host $Gpu.message -ForegroundColor Yellow }
 }
 
 function Test-Url([string]$Url) {
@@ -551,7 +575,7 @@ function Invoke-NtisChildScript {
     while (-not $p.HasExited -and $sw.Elapsed.TotalSeconds -lt $TimeoutSec) { Start-Sleep -Milliseconds 500 }
     $code = -1
     if ($p.HasExited) { $p.WaitForExit(); $code = $p.ExitCode; if ($null -eq $code -or "$code" -eq '') { $code = -2 } } else { try { $p.Kill() } catch { }; Write-Host "[FAIL] $(Split-Path -Leaf $Script) timed out after ${TimeoutSec}s" }
-    foreach ($f in $outF, $errF) { if (Test-Path -LiteralPath $f) { Get-Content -LiteralPath $f | ForEach-Object { Write-Host $_ } } }
+    foreach ($f in $outF, $errF) { if (Test-Path -LiteralPath $f) { Get-Content -LiteralPath $f -Encoding UTF8 | ForEach-Object { Write-Host $_ } } }
     return $code
   } finally { Remove-Item -LiteralPath $outF, $errF -Force -ErrorAction SilentlyContinue }
 }

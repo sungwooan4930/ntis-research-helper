@@ -231,3 +231,35 @@ test('optimize: recommendation lists what was not measured', () => {
   const rec = O.buildRecommendation({ runId: 'r', modelFile: 'm' }, O.selectRecommended([res()]));
   assert.deepStrictEqual(rec.notMeasured, ['keyword-latency', 'commit-charge']);
 });
+
+// M5 / I4: the recommendation carries the measured load time (05-start wait) and the GPU state at the start of the run.
+test('optimize: recommendation records loadMs of the pick and gpuAtStart', () => {
+  const rec = O.buildRecommendation(
+    { runId: 'r', modelFile: 'm', gpuAtStart: { freeVramMib: 7400, minFreeVramMib: 7000, at: 't' } },
+    O.selectRecommended([res({ loadMs: 95000 })]),
+  );
+  assert.strictEqual(rec.loadMs, 95000);
+  assert.deepStrictEqual(rec.gpuAtStart, { freeVramMib: 7400, minFreeVramMib: 7000, at: 't' });
+  const none = O.buildRecommendation({ runId: 'r', modelFile: 'm' }, O.selectRecommended([]));
+  assert.strictEqual(none.loadMs, null);
+  assert.strictEqual(none.gpuAtStart, null);
+});
+
+test('optimize: cli begin records the free VRAM seen at start (also on resume)', () => {
+  const { spawnSync } = require('node:child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ntis-opt-gpu-'));
+  try {
+    const model = path.join(dir, 'm.gguf');
+    fs.writeFileSync(model, 'x');
+    const cfgFile = path.join(dir, 'local.json');
+    fs.writeFileSync(cfgFile, JSON.stringify({ version: 1, dataDir: dir, profile: 'personal-rtx3070-8g', llamaServerPath: 'C:\\x\\llama-server.exe', modelPath: model, servicePorts: { llama: 9931, gateway: 8081 } }));
+    const js = path.join(__dirname, '..', '..', 'deploy', 'lib', 'optimize.js');
+    const begin = (extra) => JSON.parse(spawnSync(process.execPath, [js, 'begin', '--config', cfgFile, '--model-path', model, '--state-dir', dir, '--run-id', 'r1', ...extra], { encoding: 'utf8' }).stdout);
+    const b = begin(['--free-vram-mib', '7400', '--min-free-vram-mib', '7000']);
+    assert.deepStrictEqual({ ...O.readState(b.file).gpuAtStart, at: undefined }, { freeVramMib: 7400, minFreeVramMib: 7000, at: undefined });
+    const r = begin(['--resume', '--free-vram-mib', 'null', '--min-free-vram-mib', '6000']);
+    assert.strictEqual(r.resumed, true);
+    assert.strictEqual(O.readState(r.file).gpuAtStart.freeVramMib, null);
+    assert.strictEqual(O.readState(r.file).gpuAtStart.minFreeVramMib, 6000);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

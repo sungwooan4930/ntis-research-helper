@@ -249,3 +249,16 @@ test('report: no lab number in the LoRA warning; guidance names setup.cmd -From 
   const b = build({ benchmark: { ...benchmark, criteria: { levelsCompleted: true } } });
   assert.match(b, /JSON 성공률 미실행/);
 });
+
+// I1 / I4 / M5: what a lab reviewer needs to read the personal-PC bundle.
+test('report: gpuAtStart, load time and skipped gateway levels are shown', () => {
+  const md = build({
+    recommended: { ...recommended, loadMs: 95000, gpuAtStart: { freeVramMib: 6500, minFreeVramMib: 7000, at: 't' } },
+    benchmark: { ...benchmark, skippedLevels: [{ mode: 'gateway', task: 'evaluation', concurrency: 2, skipped: 'above-slot-limit', limit: 1 }, { mode: 'gateway', task: 'review', concurrency: 2, skipped: 'above-slot-limit', limit: 1 }] },
+  });
+  assert.match(md, /최적화 시작 시 GPU 여유 메모리: 6500 MiB \(양보 기준 minFreeVramMib 7000 MiB, 기준 미달\)/);
+  assert.match(md, /모델 적재 시간: 95초/);
+  assert.match(md, /측정 생략: gateway 동시 2 \(Gateway 동시 처리 수 1 초과, above-slot-limit/);
+  const plain = build();
+  assert.ok(!plain.includes('측정 생략') && !plain.includes('최적화 시작 시 GPU'));
+});

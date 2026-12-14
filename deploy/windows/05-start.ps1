@@ -4,7 +4,7 @@ param(
   [string]$ConfigPath,
   [switch]$NoWatchdog,
   [switch]$NoLora,   # launch llama-server without the configured serviceLoras (07-test -WithLoraGate baseline). Config is not modified.
-  [int]$LlamaWaitSec = 180,
+  [int]$LlamaWaitSec = 0,   # 0 = automatic: overrides.llamaWaitSec, else max(180, 2 x the load time 03-optimize measured), else 300 (node deploy/cli.js llama-wait)
   [int]$MutexWaitSec = 60
 )
 Set-StrictMode -Version Latest
@@ -94,6 +94,11 @@ try {
       if (-not $NoWatchdog) { Start-NtisWatchdogOnce -Config $cfg }
       exit 3
     }
+    if ($LlamaWaitSec -le 0) {
+      $LlamaWaitSec = 300
+      $lw = Invoke-NtisCli -CliArgs @('llama-wait', '--config', $cfg.ConfigPath)
+      if ($lw.Code -eq 0) { try { $lwo = $lw.Out | ConvertFrom-Json; $LlamaWaitSec = [int]$lwo.sec; Write-Host "[..] llama-server load wait up to ${LlamaWaitSec}s ($($lwo.source))" } catch { } }
+    }
     $launch = Get-LlamaLaunch -Config $cfg -NoLora:$NoLora
     Write-Host '[..] llama-server 시작 / starting'
     $p = Start-Process -FilePath $launch.exe -ArgumentList (ConvertTo-ArgString $launch.args) -WindowStyle Hidden -PassThru `
@@ -109,6 +114,7 @@ try {
     }
     if (-not $healthy) { throw "llama-server /health ${LlamaWaitSec}초 내 응답 없음 / not healthy" }
   }
+  if ($LlamaWaitSec -le 0) { $LlamaWaitSec = 300 }
   if (-not (Wait-Url $LlamaHealth $LlamaWaitSec)) { throw "llama-server /health ${LlamaWaitSec}초 내 응답 없음 / not healthy" }
   Write-Host '[OK] llama-server /health 200'
 

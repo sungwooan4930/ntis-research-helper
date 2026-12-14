@@ -49,6 +49,12 @@ const CONFIG_SCHEMA = {
         ub: { type: 'integer', minimum: 1 },
         nCpuMoe: { type: ['integer', 'null'], minimum: 0 },
         moeCacheMib: { type: 'integer', minimum: 0 },
+        // GPU yield threshold (free VRAM before starting). The profile value is a planning estimate; local.json owns the
+        // PC-specific value (a tracked profile edit would be discarded by 08-update as a modified tracked file).
+        minFreeVramMib: { type: 'integer', minimum: 0 },
+        // seconds 05-start waits for llama /health; absent = derived from the measured load time (see decideLlamaWaitSec).
+        // At most 540: callers run 05-start under a 600 s deadline.
+        llamaWaitSec: { type: 'integer', minimum: 60, maximum: 540 },
       },
     },
     secretsDir: { type: 'string', minLength: 1 },
@@ -173,7 +179,20 @@ function resolveConfig(config, env = process.env) {
   };
 }
 
+// 05-start llama /health wait (M5). Order: overrides.llamaWaitSec (explicit user choice) > max(180, 2 x the load time 03-optimize
+// measured for the recommended candidate) > 300. Capped at 540 (05-start itself runs under 600 s deadlines).
+const LLAMA_WAIT = { floorSec: 180, defaultSec: 300, maxSec: 540 };
+function decideLlamaWaitSec({ overrideSec, measuredLoadMs } = {}) {
+  if (Number.isInteger(overrideSec) && overrideSec > 0) return { sec: Math.min(LLAMA_WAIT.maxSec, overrideSec), source: 'override' };
+  if (Number.isFinite(measuredLoadMs) && measuredLoadMs > 0) {
+    const sec = Math.min(LLAMA_WAIT.maxSec, Math.max(LLAMA_WAIT.floorSec, Math.ceil((2 * measuredLoadMs) / 1000)));
+    return { sec, source: 'measured', measuredLoadMs };
+  }
+  return { sec: LLAMA_WAIT.defaultSec, source: 'default' };
+}
+
 module.exports = {
+  LLAMA_WAIT, decideLlamaWaitSec,
   CONFIG_VERSION, DEFAULT_CONFIG_PATH, REPO_ROOT, ConfigError,
   loadLocalConfig, resolveDataDir, resolveSecretsDir, loadProfile, mergeProfile, resolveConfig, checkOverrides,
 };

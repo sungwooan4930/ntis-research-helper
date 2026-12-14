@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 'use strict';
 const path = require('node:path');
-const { DEFAULT_CONFIG_PATH, ConfigError, loadLocalConfig, resolveConfig, checkOverrides } = require('./lib/config');
+const { DEFAULT_CONFIG_PATH, ConfigError, loadLocalConfig, resolveConfig, checkOverrides, decideLlamaWaitSec } = require('./lib/config');
 const { buildLlamaArgs } = require('./lib/llama-args');
-const { decideGpu } = require('./lib/gpu-guard');
+const { decideGpu, gpuYieldText } = require('./lib/gpu-guard');
 const { sha256File, checkServiceLoras } = require('./lib/lora-policy');
 const { MIN_BUILD, missingFlags, parseBuild, pickCudaAsset } = require('./lib/llama-capabilities');
 const { evaluateLoraGate, recordGate } = require('./lib/lora-gate');
@@ -65,7 +65,8 @@ const COMMANDS = {
     ctx.out(JSON.stringify(r));
     return r.ok ? 0 : 5;
   },
-  // gpu-check: stdin JSON {processes, servicePids, freeVramMib, minFreeVramMib} -> decision. Exit 0 ok, 4 refused.
+  // gpu-check: stdin JSON {processes, servicePids, freeVramMib, minFreeVramMib} -> {ok, reason, freeVramMib, minFreeVramMib, message}
+  // (message = Korean yield text, null when ok). Exit 0 ok, 4 refused.
   'gpu-check'(ctx) {
     let input;
     try {
@@ -74,7 +75,8 @@ const COMMANDS = {
       throw new ConfigError('USAGE', `gpu-check stdin is not valid JSON: ${e.message}`);
     }
     const r = decideGpu(input);
-    ctx.out(JSON.stringify(r));
+    const message = r.ok ? null : gpuYieldText({ reason: r.reason, freeVramMib: input.freeVramMib, minFreeVramMib: input.minFreeVramMib });
+    ctx.out(JSON.stringify({ ...r, freeVramMib: Number.isFinite(input.freeVramMib) ? input.freeVramMib : null, minFreeVramMib: Number.isFinite(input.minFreeVramMib) ? input.minFreeVramMib : null, message }));
     return r.ok ? 0 : 4;
   },
   // lora-gate --result <test-results.json> (--without <quality.json> | --skipped <reason> | --applied true|false): records `loraGate` in the
@@ -159,6 +161,28 @@ const COMMANDS = {
     const r = checkTunnelGate({ benchmark: latest.benchmark, tests: latest.tests, cloudflaredTokenPresent: present });
     ctx.out(JSON.stringify({ ...r, tokenFile }));
     return r.ok ? 0 : 4;
+  },
+  // llama-wait: seconds 05-start waits for llama /health -> {sec, source, measuredLoadMs?, from?}. The measured load time is the
+  // newest <dataDir>\reports\*\recommended-config.json made for the same model file (03-optimize). Exit 0.
+  'llama-wait'(ctx) {
+    const fs = require('node:fs');
+    const resolved = resolveConfig(loadLocalConfig(ctx.configPath));
+    const modelFile = path.win32.basename(String(resolved.modelPath));
+    const reports = path.win32.join(resolved.dataDir, 'reports');
+    let best = null;
+    let dirs = [];
+    try { dirs = fs.readdirSync(reports, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name); } catch { dirs = []; }
+    for (const d of dirs) {
+      const f = path.join(reports, d, 'recommended-config.json');
+      try {
+        const m = fs.statSync(f).mtimeMs;
+        const j = JSON.parse(fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, ''));
+        if (j && j.modelFile === modelFile && Number.isFinite(j.loadMs) && j.loadMs > 0 && (!best || m > best.m)) best = { m, loadMs: j.loadMs, dir: d };
+      } catch { /* no or unreadable file */ }
+    }
+    const r = decideLlamaWaitSec({ overrideSec: (resolved.overrides || {}).llamaWaitSec, measuredLoadMs: best ? best.loadMs : undefined });
+    ctx.out(JSON.stringify(r.source === 'measured' ? { ...r, from: best.dir } : r));
+    return 0;
   },
   // tunnel-text <key>: Korean user-facing text for enable-tunnel.ps1 (PowerShell sources stay ASCII).
   'tunnel-text'(ctx) {

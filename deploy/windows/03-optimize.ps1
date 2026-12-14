@@ -120,6 +120,8 @@ try {
   }
 
   $gpu = Test-GpuAvailable -Config $cfg
+  $freeLabel = if ($null -ne $gpu.freeVramMib) { "$($gpu.freeVramMib) MiB" } else { 'unknown (no nvidia-smi)' }
+  Write-Host ("[..] free GPU memory at start: {0} (yield threshold minFreeVramMib {1} MiB)" -f $freeLabel, [int]$cfg.effective.minFreeVramMib)
   if (-not $gpu.ok) {
     Write-GpuYieldMessage -Gpu $gpu -Config $cfg
     throw 'GPU_YIELD'
@@ -142,6 +144,8 @@ try {
   if ($Quick) { $beginArgs += '--quick' }
   if ($null -ne $llamaBuild) { $beginArgs += @('--llama-build', "$llamaBuild") }
   if ($Resume) { $beginArgs += '--resume' }
+  # I4: the free VRAM seen now goes into the state file and recommended-config.json (evidence for the minFreeVramMib threshold)
+  $beginArgs += @('--free-vram-mib', $(if ($null -ne $gpu.freeVramMib) { "$($gpu.freeVramMib)" } else { 'null' }), '--min-free-vram-mib', "$([int]$cfg.effective.minFreeVramMib)")
   $b = Invoke-Opt -OptArgs $beginArgs
   if ($b.Code -ne 0) { throw "begin failed: $($b.Err)" }
   $run = $b.Out | ConvertFrom-Json

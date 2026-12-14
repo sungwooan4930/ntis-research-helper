@@ -151,6 +151,12 @@ function recommendSection(R) {
     L.push(`- 추천 후보: ${r.candidate ? candLabel(r.candidate) : '없음'}`);
     L.push(`- 요청당 컨텍스트(Gateway /health nCtx): ${num(r.perRequestCtx)}`);
     L.push(`- 미달 목표: ${r.unmetTargets === undefined ? NOT_RUN : arr(r.unmetTargets).length ? arr(r.unmetTargets).map((x) => txt(x, 60)).join(', ') : '없음'}`);
+    const g = r.gpuAtStart;
+    if (isObj(g)) {
+      const low = isNum(g.freeVramMib) && isNum(g.minFreeVramMib) && g.freeVramMib < g.minFreeVramMib;
+      L.push(`- 최적화 시작 시 GPU 여유 메모리: ${num(g.freeVramMib, ' MiB')} (양보 기준 minFreeVramMib ${num(g.minFreeVramMib, ' MiB')}${low ? ', 기준 미달' : ''})`);
+    }
+    if (isNum(r.loadMs)) L.push(`- 추천 후보 모델 적재 시간: ${num(r.loadMs / 1000, '초')} (05-start 대기 시간 계산에 사용)`);
     if (r.truncated === true) L.push('- 부분 결과: 시간 상한으로 일부 후보만 측정됨 (추천은 잠정).');
     for (const k of nm) L.push(`- ${txt(k, 60)}: ${NOT_MEASURED}`);
   }
@@ -192,6 +198,11 @@ function perfSection(R) {
   if (b.truncated === true) L.push('- 시간 상한으로 일부 레벨만 측정됨(truncated).', '');
   L.push('PP/TG는 tokens/s. direct = llama-server 직접, gateway = Local Gateway 경유 (gateway는 PP/TG가 없을 수 있음 → 미측정).', '');
   L.push(lv.length ? table(['구분', '과제', '동시', '요청', 'p50', 'p95', 'PP', 'TG', '합산 tok/s', 'JSON 성공률'], lv.map(perfRow)) : `- 레벨 결과: ${NOT_RUN}`);
+  const sk = arr(b.skippedLevels).filter((x) => isObj(x) && isNum(x.concurrency));
+  if (sk.length) {
+    const cs = [...new Set(sk.map((x) => x.concurrency))].sort((x, y) => x - y).join(', ');
+    L.push('', `- 측정 생략: gateway 동시 ${cs} (Gateway 동시 처리 수 ${num(sk[0].limit)} 초과, above-slot-limit — 초과 요청은 설계상 대기·429)`);
+  }
   const crit = b.criteria;
   L.push('', `- 통과 여부: ${b.passed === true ? '통과' : b.passed === false ? '미통과' : NOT_RUN}${isObj(crit) ? ` (레벨 완료 ${val(crit.levelsCompleted)}, JSON 성공률 ${val(crit.jsonSuccessOk)}, OOM 없음 ${val(crit.noOom)})` : ''}`);
   return L.join('\n');
