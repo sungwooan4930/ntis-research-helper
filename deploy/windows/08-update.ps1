@@ -144,7 +144,7 @@ if (-not $was.llama) {
 $extra = ''
 if (-not $hasGitDir) { $extra = ' This ZIP folder will become a git checkout (your files are kept; differing tracked files are saved first).' }
 if ($dirtyCount -gt 0) { $extra += " $dirtyCount locally modified tracked file(s) will be saved as a patch and discarded." }
-$question = "Update from $curLabel to $target?$extra Models, LoRA, secrets, Cloudflare and local.json are not touched; on failure it rolls back automatically."
+$question = "Update from $curLabel to ${target}?$extra Models, LoRA, secrets, Cloudflare and local.json are not touched; on failure it rolls back automatically."
 if (-not (Confirm-Ntis -Question $question -Kind restricted -AllowDownload:$AllowDownload)) { Write-Host '[SKIP] declined, nothing changed'; exit 2 }
 
 # ---------------- from here on: changes, with automatic rollback ----------------
@@ -238,7 +238,7 @@ try {
   # 2) keep the old node_modules aside (rollback needs no network)
   $nm = Join-Path $Repo 'node_modules'
   if (Test-Path -LiteralPath $nm) {
-    $nmBak = Join-Path $Repo ("node_modules.pre-update-$ts")
+    $nmBak = Join-Path $backupDir "node_modules.old"   # outside the repo: node --test would crawl a sibling folder inside it
     Move-Item -LiteralPath $nm -Destination $nmBak -Force
     $rec.nodeModulesMoved = $true
     $rec.nodeModulesBackup = $nmBak

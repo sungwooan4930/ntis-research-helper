@@ -78,7 +78,8 @@ try {
   Remove-Item -LiteralPath $partial -Force -ErrorAction SilentlyContinue
   if ($s.Code -ne 4) { throw "secret scan failed to run (exit $($s.Code)): $($s.Err)" }
   Write-Host "[FAIL] secret scan found problems in $Tag; no ZIP was written:" -ForegroundColor Red
-  foreach ($f in @($s.Out | ConvertFrom-Json)) { Write-Host ("  {0}:{1}  {2}" -f $f.file, $f.line, $f.kind) -ForegroundColor Red }
+  $found = ConvertFrom-Json -InputObject $s.Out
+  foreach ($f in $found) { Write-Host ("  {0}:{1}  {2}" -f $f.file, $f.line, $f.kind) -ForegroundColor Red }
   exit 4
 } catch {
   Remove-Item -LiteralPath $partial -Force -ErrorAction SilentlyContinue
