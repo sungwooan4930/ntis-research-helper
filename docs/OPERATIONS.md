@@ -213,6 +213,6 @@ Render 쪽 집계는 Render 로그 검색에서 `"fallback":true`, `"errorCode":
 | 평가·검토가 "일시적 이용 불가"(503) | 로컬이 꺼졌고 사용자가 외부 AI 허용에 체크하지 않음(개인 PC가 꺼졌거나 GPU를 양보 중일 수 있음). `/health` 확인, `05-start.ps1` |
 | 동의했는데도 503 | `GROQ_ENABLED`/`GROQ_PRIVACY_VERIFIED`가 Render에서 `true`인지, 관리자 API에서 groq breaker가 OPEN인지(쿨다운 60초) |
 | 검토 결과 수정본 분량 경고 | 알려진 항목. 수정본이 1,000자 미만으로 나오는 경우가 많다(30건 중 17건). 경고일 뿐 실패가 아님. 프롬프트 재조정 후보 |
-| Gateway 401 | `LOCAL_API_KEY`(Render)와 `GATEWAY_API_KEY`(`local-gateway/.env`)가 다름 |
+| Gateway 401 | `LOCAL_API_KEY`(Render)가 `<데이터 폴더>\secrets\gateway-api-key.txt`의 값과 다름 |
 | llama-server 401 | `LLAMA_API_KEY`가 `llama-api-key.txt`와 다름 |
 | 시작 로그에 `openrouter=disabled(PAID_MODEL)` | 모델이 유료로 바뀜. 4절 절차 |

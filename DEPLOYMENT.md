@@ -38,7 +38,7 @@
 | `AI_DEFAULT_PRIVACY_MODE` | `local_only` | | 평가·검토 기본은 로컬 전용 |
 | `LOCAL_ENABLED` | `false` | | 개인 PC의 Tunnel 연결과 무인증 차단 확인 후에만 `true` |
 | `LOCAL_API_URL` | `https://ai-api.example.com` | | Tunnel 공개 호스트 이름. 실제 도메인으로 교체 |
-| `LOCAL_API_KEY` | (대시보드) | 예 | Gateway API Key (`local-gateway/.env`의 `GATEWAY_API_KEY`와 같은 값) |
+| `LOCAL_API_KEY` | (대시보드) | 예 | Gateway API Key. 기준 파일은 개인 PC의 `<데이터 폴더>\secrets\gateway-api-key.txt`(`local-gateway/.env`의 값은 보조) |
 | `CF_ACCESS_CLIENT_ID` | (대시보드) | 예 | Cloudflare Service Token ID |
 | `CF_ACCESS_CLIENT_SECRET` | (대시보드) | 예 | Cloudflare Service Token Secret |
 | `GROQ_ENABLED` | `false` | | 사용 시 `true` |
@@ -72,9 +72,9 @@
 
 각 단계 사이에 `GET /api/admin/ai-status`(Bearer `ADMIN_TOKEN`)와 로그로 상태를 확인한다. 상태 확인 방법은 [OPERATIONS.md](docs/OPERATIONS.md) 5절.
 
-1. **연구실에서 확인(완료).** 개발용 연구실 PC에서 `npm test`와 로컬 서비스 검증(`deploy/windows/*`, `node scripts/check-providers.js`). 개인 PC 이전 후 같은 검증은 개인 PC에서 `setup.cmd`로 다시 한다(개인 PC 실측 대기). 결과는 [docs/benchmarks/](docs/benchmarks/)와 [최종 보고서](docs/superpowers/reports/2026-12-14-llm-infra-report.md).
+1. **연구실에서 확인(완료).** 개발용 연구실 PC에서 `npm test`와 로컬 서비스 검증(`deploy/windows/*`, `node scripts/check-providers.js`). 개인 PC 이전 후 같은 검증은 개인 PC에서 `.\setup.cmd`로 다시 한다(개인 PC 실측 대기). 결과는 [docs/benchmarks/](docs/benchmarks/)와 [최종 보고서](docs/superpowers/reports/2026-12-14-llm-infra-report.md).
 2. **클라우드 전용으로 배포(Tunnel 전).** 0절의 결정 B를 택한 경우에만. `LOCAL_ENABLED=false`, `GROQ_ENABLED=true`, `GROQ_PRIVACY_VERIFIED=true`, `OPENROUTER_ENABLED=true`(키워드), `OPENROUTER_PRIVACY_VERIFIED=false`. 배포 후 키워드, 동의 체크한 평가, 동의 없는 평가(503이어야 함)를 각각 확인한다.
-3. **개인 PC 준비와 Tunnel 준비.** 개인 PC에서 [START-HERE.md](START-HERE.md)의 `setup.cmd`를 끝내고 보고서 번들을 연구실에서 검토·승인한다. 그 뒤 [docs/CLOUDFLARE.md](docs/CLOUDFLARE.md)의 14단계(개인 PC의 `deploy\windows\enable-tunnel.ps1`)를 따른다. Render에는 아직 반영하지 않는다.
+3. **개인 PC 준비와 Tunnel 준비.** 개인 PC에서 [START-HERE.md](START-HERE.md)의 `.\setup.cmd`를 끝내고 보고서 번들을 연구실에서 검토·승인한다. 그 뒤 [docs/CLOUDFLARE.md](docs/CLOUDFLARE.md)의 14단계(개인 PC의 `deploy\windows\enable-tunnel.ps1`)를 따른다. Render에는 아직 반영하지 않는다.
 4. **합성 데이터로 연결 확인.** 무인증 요청이 차단되는지, Service Token + Gateway 키로는 통과하는지 먼저 확인한다.
 5. **Local 활성화.** `LOCAL_API_URL`, `LOCAL_API_KEY`, `CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET`을 입력하고 `LOCAL_ENABLED=true`. 관리자 API에서 `local`이 enabled, breaker CLOSED인지 확인한다.
 6. **관찰.** 개인 PC를 꺼(또는 GPU를 쓰는 프로그램을 켜 서비스를 양보시켜) 폴백 동작(동의 없으면 503, 동의 있으면 Groq)을 확인하고 다시 켠다. 며칠은 로그의 `fallback`, `errorCode`를 본다.

@@ -47,7 +47,7 @@ function loraStatus(entries) {
   return { count: configured.length, configured, koreanConfigured: configured.some((c) => c.koreanMatch) };
 }
 
-const LORA_WARNING = `서비스 LoRA가 없거나 한국어 LoRA가 아니면 Qwen4가 한국어 응답에 한자를 섞을 수 있습니다(연구실에서 LoRA 없이 실행했을 때 한자 혼입이 관측되었습니다). 연구실 PC의 한국어 LoRA 파일을 USB로 이 PC의 폴더에 복사하세요. 정확한 순서는 START-HERE.md의 "${KOREAN_SEC}" 절에 있습니다. 그 뒤 "setup.cmd -From 02"를 실행하고 해당 LoRA를 선택하세요. LoRA가 없으면 07-test의 품질 점검(한자 0건 기준)은 실패할 가능성이 높습니다.`;
+const LORA_WARNING = `서비스 LoRA가 없거나 한국어 LoRA가 아니면 Qwen4가 한국어 응답에 한자를 섞을 수 있습니다(연구실에서 LoRA 없이 실행했을 때 한자 혼입이 관측되었습니다). 연구실 PC의 한국어 LoRA 파일을 USB로 이 PC의 폴더에 복사하세요. 정확한 순서는 START-HERE.md의 "${KOREAN_SEC}" 절에 있습니다. 그 뒤 ".\\setup.cmd -From 02"를 실행하고 해당 LoRA를 선택하세요(진단 00이 자동으로 다시 실행되어 새 파일을 찾으며, 03 최적화도 다시 실행됩니다). LoRA가 없으면 07-test의 품질 점검(한자 0건 기준)은 실패할 가능성이 높습니다.`;
 
 const SETUP_TEXT = {
   'lora-missing': `[주의] 한국어 LoRA가 설정되지 않았습니다. ${LORA_WARNING}`,

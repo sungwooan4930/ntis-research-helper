@@ -51,3 +51,17 @@ test('doc paths: the committed docs hold no personal account path and no key-lik
     assert.ok(!keyLike.test(t), `${doc}: key-like string`);
   }
 });
+
+test('doc paths: every setup.cmd in START-HERE is written .\\setup.cmd (PowerShell does not run the current folder)', () => {
+  const t = read('START-HERE.md');
+  const all = t.match(/setup\.cmd/g) || [];
+  const ok = t.match(/\.\\setup\.cmd/g) || [];
+  assert.ok(all.length >= 8);
+  assert.strictEqual(ok.length, all.length);
+});
+
+test('doc paths: START-HERE tells the user to copy the first printed powershell line as-is, and warns -From 02 re-runs 03', () => {
+  const t = read('START-HERE.md');
+  assert.ok(t.includes('첫 번째 명령(`powershell`로 시작하는 줄)'));
+  assert.ok(/-From 02`?는 먼저 00/.test(t) && t.includes('03(최적화, 최대 120분)'));
+});

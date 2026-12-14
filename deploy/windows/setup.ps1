@@ -20,6 +20,7 @@
     Before 02 there is no local.json, so dataDir defaults to %USERPROFILE%\NTISHelper (same default as 00-diagnose); once a
     config exists its dataDir is used. If 02 changes dataDir, the state file moves there (one location at any time).
   - Finished steps (done / none) are skipped on re-run. -From <step> skips everything before <step> and re-runs <step> and later.
+    -From 02 first re-runs 00 (fresh diagnostics.json) because 02 reads LoRAs/models only from it; 03 then runs again too.
     -From 00 starts a new run folder.
   - On failure the run stops and prints the exact command to resume. Exit code 3 from a step = GPU in use / optimize running /
     config missing: close the other GPU program and resume. 03 exit 4 (tier NONE) is not a failure: 04 and 07 are skipped and
@@ -97,7 +98,10 @@ function Get-StepRec([string]$Name) {
 }
 function Set-StepRec([string]$Name, [string]$Status, $Exit, [string]$Started) {
   $rec = [pscustomobject]@{ status = $Status; startedAt = $Started; finishedAt = $(if ($Status -eq 'running') { $null } else { Get-NowIso }); exitCode = $Exit }
-  $script:State.steps | Add-Member -NotePropertyName $Name -NotePropertyValue $rec -Force
+  # Not Add-Member: PowerShell 5.1 refuses -NotePropertyName values "01" and "02" (it tries to read them as enum numbers).
+  $existingProp = $script:State.steps.PSObject.Properties[$Name]
+  if ($existingProp) { $existingProp.Value = $rec }
+  else { $script:State.steps.PSObject.Properties.Add((New-Object System.Management.Automation.PSNoteProperty($Name, $rec))) }
   Save-State
 }
 
@@ -114,7 +118,7 @@ function Stop-Setup([string]$Step, [int]$Code, [string]$Why) {
   Write-Host ("[STOP] step {0}: {1} (exit {2})" -f $Step, $Why, $Code) -ForegroundColor Red
   Write-Host 'Fix the problem shown above, then resume from this step with:' -ForegroundColor Yellow
   Write-Host ('  ' + (Get-ResumeCommand $Step))
-  if (Test-Path -LiteralPath (Join-Path $repoRoot 'setup.cmd')) { Write-Host ('  (or from the repo root: setup.cmd -From {0})' -f $Step) }
+  if (Test-Path -LiteralPath (Join-Path $repoRoot 'setup.cmd')) { Write-Host ('  (or from the repo root: .\setup.cmd -From {0})' -f $Step) }
   if ($Step -ne 'report' -and $Step -ne '00' -and $Step -ne '01' -and $Step -ne '02') {
     Write-Host 'To build a report from the results collected so far:'
     Write-Host ('  ' + (Get-ResumeCommand 'report'))
@@ -225,7 +229,7 @@ function Invoke-Step([string]$Name) {
       return (Invoke-Wrapped (Join-Path $PSScriptRoot '04-benchmark.ps1') $a $t)
     }
     '07' {
-      $a = @('-ConfigPath', $ConfigPath, '-ReportDir', $runDir)
+      $a = @('-ConfigPath', $ConfigPath, '-ReportDir', $runDir, '-NoPrompt')   # 07 runs in a hidden child: it must never prompt
       if ($Quick) { $a += '-Quick' }
       $ls = Get-LoraStatus
       if ($ls -and [int]$ls.count -gt 0) { $a += '-WithLoraGate' }
@@ -258,6 +262,19 @@ Save-State
 
 $fromIdx = 0
 if ($From) { $fromIdx = [array]::IndexOf($Steps, $From) }
+# -From 02 lists LoRAs/models from this run's diagnostics.json. Files copied since then (the Korean LoRA) are not in it,
+# so the diagnosis is re-run first (about 1-2 minutes) and 02 gets the fresh file.
+if ($From -eq '02') {
+  Write-Host ''
+  Write-Host '== step 00 (re-run for -From 02) ==' -ForegroundColor Cyan
+  Write-Host '[INFO] re-running 00 (diagnosis, about 1-2 minutes) so that files copied since the last run, e.g. the Korean LoRA, are found by 02.'
+  New-Item -ItemType Directory -Force -Path ([string]$script:State.reportDir) | Out-Null
+  $started0 = Get-NowIso
+  Set-StepRec '00' 'running' $null $started0
+  $code0 = Invoke-Step '00'
+  if ($code0 -eq 0) { Set-StepRec '00' 'done' 0 $started0; Write-Host '[OK] step 00 done (fresh diagnostics.json)' -ForegroundColor Green }
+  else { Set-StepRec '00' 'failed' $code0 $started0; Stop-Setup '00' $code0 'failed' }
+}
 $ran = 0
 for ($i = $fromIdx; $i -lt $Steps.Count; $i++) {
   $name = $Steps[$i]
@@ -323,7 +340,7 @@ for ($i = $fromIdx; $i -lt $Steps.Count; $i++) {
     } elseif (-not [bool]$ls.koreanConfigured) {
       Write-Host ''
       if ($ls.PSObject.Properties['message'] -and $ls.message) { Write-Host $ls.message -ForegroundColor Yellow }
-      else { Write-Host '[WARN] No Korean LoRA is configured: answers may contain hanzi and the 07 quality check will likely fail. See START-HERE.md, section "Korean LoRA preparation".' -ForegroundColor Yellow }
+      else { Write-Host '[WARN] No Korean LoRA is configured: answers may contain hanzi and the 07 quality check will likely fail. See START-HERE.md, section "Korean LoRA preparation" (copy the LoRA, then run: .\setup.cmd -From 02; 00 is re-run automatically so the new file is found).' -ForegroundColor Yellow }
       Write-Host ''
       if (-not (Confirm-Ntis -Question 'Continue without Korean LoRA? 07 quality check will likely fail.' -Kind safe -Yes:$Yes)) {
         Set-StepRec '02' 'lora-pending' 0 $started

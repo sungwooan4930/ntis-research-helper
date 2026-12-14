@@ -11,8 +11,11 @@
     3. Administrator check. Not elevated: it prints how to rerun from an elevated PowerShell and exits 5. It never elevates itself.
     4. cloudflared must already be installed. Missing: it prints the winget command and exits 6. It never installs it.
     5. cloudflared service install <token>. The token is read from <secretsDir>\cloudflared-token.txt and is never printed or
-       logged. Windows limitation: while that child process runs, the token is on ITS command line (visible to local
-       administrators). Its stdout/stderr go to temp files, are scrubbed of the token, shown, and deleted.
+       logged. NOTE: `cloudflared service install` registers the Windows service as `tunnel run --token <token>`, so the
+       token stays in the service ImagePath (visible with `sc qc cloudflared`) and in the running service's command line,
+       not only while the installer runs. Acceptable on a single-user personal PC; rotate the token in the Cloudflare
+       dashboard if it may have leaked. The installer's own stdout/stderr go to temp files, are scrubbed of the token,
+       shown, and deleted.
     6. It prints how to verify (Get-Service cloudflared, dashboard tunnel status).
 
   Create the token file yourself (see START-HERE.md / docs\CLOUDFLARE.md): paste the token into Notepad and save it as

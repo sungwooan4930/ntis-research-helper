@@ -34,7 +34,7 @@ Tunnel은 개인 PC가 Cloudflare로 먼저 연결하므로 포트포워딩이 �
 | 7 | Access Policy 설정 | Action을 `Service Auth`로 하고 위 Service Token만 포함. 다른 허용 규칙(Everyone 등)은 두지 않는다 |
 | 8 | Named Tunnel 생성 | NTIS Gateway 전용. 대시보드(Zero Trust, Networks, Tunnels)에서 만들고 **터널 토큰**을 받는다(원격 관리형). 로컬 관리형(`cloudflared tunnel create`)을 쓰려면 아래 설정 파일 절 참고 |
 | 9 | cloudflared 설치 | **개인 PC**: `winget install --id Cloudflare.cloudflared`(자동 설치되지 않음). 연구실 PC에는 설치하지 않는다 |
-| 10 | Public Hostname 설정 | `ai-api.example.com` → `http://127.0.0.1:8081`(대시보드의 Public Hostname). 로컬 관리형이면 `local-gateway/cloudflared.example.yml`을 복사해 사용 |
+| 10 | Public Hostname 설정 | `ai-api.example.com` → `http://127.0.0.1:8081`(대시보드의 Public Hostname. **`enable-tunnel` 실행 뒤에** 설정). 입력란이 둘로 나뉜다: Type=`HTTP`, URL=`127.0.0.1:8081`(앞에 `http://`를 붙이지 않는다). 최신 대시보드에서는 "Published application routes"라고 부를 수 있다. 로컬 관리형이면 `local-gateway/cloudflared.example.yml`을 복사해 사용 |
 | 11 | JWT 검증 활성화 | 설정 파일의 `originRequest.access.required: true`(+ `teamName`, `audTag`) 또는 대시보드의 "Protect with Access" |
 | 12 | Render 환경변수 등록 | `LOCAL_API_URL`, `LOCAL_API_KEY`, `CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET`, 마지막에 `LOCAL_ENABLED=true` |
 | 13 | 무인증 접근 테스트 | 아래 명령. 모든 무인증 추론 요청이 차단되어야 한다 |
@@ -69,10 +69,10 @@ cloudflared tunnel --config <CONFIG_PATH> run <TUNNEL_NAME>
 
 ## 개인 PC에서 연결: enable-tunnel
 
-위 14단계 중 1~7번(Cloudflare 쪽)과 8번(터널 생성, 토큰 받기)을 마친 뒤, 개인 PC에서 한다. 절차는 [START-HERE.md](../START-HERE.md) 8절과 같다.
+**순서:** 1~8단계(Cloudflare 쪽, 터널 생성과 토큰 확보) → 토큰 파일 → `enable-tunnel`(아래) → 대시보드에서 **10단계(Public Hostname)와 11단계(Access 보호)** → 13단계(무인증 차단 테스트) → 12단계와 14단계(Render 환경변수, `LOCAL_ENABLED=true`는 맨 마지막). 절차는 [START-HERE.md](../START-HERE.md) 8절과 같다.
 
-1. **토큰 파일 만들기.** 토큰은 명령줄이나 채팅에 쓰지 않는다. 메모장에 붙여 넣고 `<데이터 폴더>\secrets\cloudflared-token.txt`(기본 `%USERPROFILE%\NTISHelper\secrets\`)로 저장한다(한 줄, 다른 글자 없이).
-2. **cloudflared 설치**: `winget install --id Cloudflare.cloudflared`.
+1. **토큰 파일 만들기.** 대시보드는 `cloudflared.exe service install eyJ...` 전체 명령을 보여 주는데, **그 명령은 실행하지 않는다**(게이트를 건너뛰게 된다). `eyJ`로 시작하는 긴 문자열만 복사한다. 토큰은 명령줄이나 채팅에 쓰지 않는다. 메모장(새 파일 생성 질문에는 예)에 붙여 넣고 `<데이터 폴더>\secrets\cloudflared-token.txt`(기본 `%USERPROFILE%\NTISHelper\secrets\`)로 저장한다(한 줄, 다른 글자 없이).
+2. **cloudflared 설치**: `winget install --id Cloudflare.cloudflared`(UAC 창이 뜬다).
 3. **관리자 PowerShell**에서 저장소 폴더로 이동해 실행한다.
 
 ```powershell
@@ -88,7 +88,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File deploy\windows\enable-tunnel
 | 토큰 파일 존재 | 위 1번 |
 | 사용자 승인 | 스크립트의 Y/N. 무엇을 하는지(cloudflared Windows 서비스 설치, 터널 연결) 알려 준다 |
 
-이후 관리자 권한을 확인하고(아니면 안내 후 종료 코드 5. 자동으로 권한을 올리지 않는다), cloudflared가 없으면 winget 명령을 알려 주고 종료 코드 6, 있으면 `cloudflared service install <토큰>`을 실행한다. 토큰은 화면과 로그에 나오지 않는다. 다만 설치 명령이 도는 짧은 시간 동안 그 자식 프로세스의 명령줄에는 토큰이 있다(Windows 제약. 다른 관리자 계정이 있는 PC에서는 하지 않는다).
+이후 관리자 권한을 확인하고(아니면 안내 후 종료 코드 5. 자동으로 권한을 올리지 않는다), cloudflared가 없으면 winget 명령을 알려 주고 종료 코드 6, 있으면 `cloudflared service install <토큰>`을 실행한다. 토큰은 화면과 로그에 나오지 않는다. 다만 `cloudflared service install`은 서비스를 `tunnel run --token <토큰>`으로 등록하므로 토큰은 **서비스 등록 정보(`sc qc cloudflared`로 보임)와 실행 중인 서비스의 명령줄에 계속 남는다.** 혼자 쓰는 개인 PC에서는 허용할 수 있는 수준이며, 다른 사람이 관리자로 접속하는 PC에서는 하지 않는다. 유출이 의심되면 대시보드에서 토큰을 새로 만들고 `-Disable` 후 새 토큰 파일로 다시 설치한다.
 
 확인과 해제:
 
@@ -97,7 +97,9 @@ Get-Service cloudflared    # Status가 Running
 powershell -NoProfile -ExecutionPolicy Bypass -File deploy\windows\enable-tunnel.ps1 -Disable    # 관리자, Y/N 후 서비스 제거
 ```
 
-대시보드의 터널 상태가 HEALTHY이면 13단계(무인증 접근 테스트)로 넘어간다. **Render의 `LOCAL_ENABLED`는 13, 14단계가 끝난 뒤에만 `true`로 바꾼다.**
+대시보드의 터널 상태가 HEALTHY이면 **10단계와 11단계를 대시보드에서 설정한 뒤** 13단계(무인증 접근 테스트)로 넘어간다. **Render의 `LOCAL_ENABLED`는 12, 13, 14단계가 끝난 뒤 맨 마지막에만 `true`로 바꾼다.**
+
+**게이트가 보지 않는 것:** 게이트는 위 표의 조건만 본다. 한국어 품질(한자 혼입, `qualityOk`)과 `-Quick` 여부는 확인하지 않는다. 품질 판단은 연구실의 승인(보고서 검토)이 대신하므로, 07 품질 점검이 실패하는 동안에는 활성화하지 않는다.
 
 ## 무인증 접근 테스트 (13단계)
 

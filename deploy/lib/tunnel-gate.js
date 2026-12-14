@@ -96,7 +96,7 @@ const TUNNEL_TEXT = {
     'cloudflared가 설치되어 있지 않습니다. 자동 설치하지 않습니다. 아래 명령으로 직접 설치한 뒤 다시 실행하세요.',
     '  winget install --id Cloudflare.cloudflared',
   ].join('\n'),
-  'token-note': '토큰은 화면에 출력하지 않습니다. 단, 서비스 설치 명령이 실행되는 짧은 시간 동안 토큰이 그 자식 프로세스의 명령줄에 존재합니다(Windows 제약).',
+  'token-note': '토큰은 화면과 로그에 출력하지 않습니다. 다만 cloudflared 서비스는 "tunnel run --token <토큰>"으로 등록되므로 토큰이 서비스 등록 정보(sc qc cloudflared)와 실행 중인 서비스의 명령줄에 남습니다. 혼자 쓰는 개인 PC에서는 허용할 수 있으며, 유출이 의심되면 Cloudflare 대시보드에서 토큰을 새로 만드세요.',
   'verify': [
     '확인 방법:',
     '  Get-Service cloudflared            (Status가 Running이면 정상)',

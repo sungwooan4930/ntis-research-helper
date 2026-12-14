@@ -12,7 +12,7 @@ Render 백엔드 (server.js, lib/ai 오케스트레이터)
    │
    ├─ [로컬] HTTPS + Cloudflare Access Service Token + Gateway API Key
    │     ▼
-   │   Cloudflare Tunnel → 연구실 PC 127.0.0.1:8081 (Local Gateway)
+   │   Cloudflare Tunnel → 개인 PC 127.0.0.1:8081 (Local Gateway)
    │     ▼  llama-server API Key
    │   127.0.0.1:9931 (llama-server, Qwen4-35B-A3B)
    │
@@ -48,7 +48,7 @@ Render 백엔드 (server.js, lib/ai 오케스트레이터)
 - **원문, 프롬프트, 모델 응답, API 키, 헤더는 기록하지 않는다.** `LOG_REQUEST_BODY`, `LOG_RESPONSE_BODY`는 `false`이며 본문을 로그로 남기는 기능은 구현되어 있지 않다.
 - `requestId`는 서버가 생성한다(클라이언트 값은 무시). 응답 헤더 `X-Request-Id`로 돌려준다.
 - 통합 시험에서 합성 문서의 고유 문자열 30개와 인젝션 문구가 server stdout/stderr, Gateway 로그, llama-server 로그 어디에도 없음을 확인했다(0건). 한계: 고유 문자열 일치 기준이며 네트워크 구간 노출은 검증하지 않았다. 양성 대조군이 없다.
-- 로그 파일 위치(연구실 PC): `C:\LocalLLM\logs\` (`gateway.out.log`, `gateway.err.log`, `llama-server.out.log`, `llama-server.err.log`, `watchdog.log`). 로테이션이 없으므로 가끔 크기를 확인한다.
+- 로그 파일 위치(개인 PC): `<데이터 폴더>\logs\`(기본 `%USERPROFILE%\NTISHelper\logs\`) (`gateway.out.log`, `gateway.err.log`, `llama-server.out.log`, `llama-server.err.log`, `watchdog.log`). 로테이션이 없으므로 가끔 크기를 확인한다.
 
 ## 3. 비밀키 3종 분리
 
@@ -56,13 +56,14 @@ Render 백엔드 (server.js, lib/ai 오케스트레이터)
 
 | 비밀 | 지키는 구간 | 보관 위치 |
 |---|---|---|
-| llama-server API Key | Gateway → llama-server | `C:\LocalLLM\secrets\llama-api-key.txt`(현재 사용자 전용 폴더), `local-gateway/.env`의 `LLAMA_API_KEY` |
-| Gateway API Key | Render → Gateway | `local-gateway/.env`의 `GATEWAY_API_KEY`, Render의 `LOCAL_API_KEY` |
+| llama-server API Key | Gateway → llama-server | `<데이터 폴더>\secrets\llama-api-key.txt`(현재 사용자 전용 폴더). 시작 때 Gateway에 환경변수로 전달 |
+| Gateway API Key | Render → Gateway | 기준 파일은 `<데이터 폴더>\secrets\gateway-api-key.txt`, Render의 `LOCAL_API_KEY`에 같은 값을 입력 |
+| Cloudflare 터널 토큰 | cloudflared → Cloudflare | `<데이터 폴더>\secrets\cloudflared-token.txt`(사용자가 직접 만듦), 설치 후에는 서비스 등록 정보에도 남음 |
 | Cloudflare Service Token | Render → Cloudflare Access | Render의 `CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET` |
 
 그 밖의 비밀: `NTIS_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `ADMIN_TOKEN`(Render 대시보드).
 
-- 연구실 PC의 두 키(llama, Gateway)는 `scripts/init-local-secrets.ps1`이 무작위로 생성한다. 값을 출력하지 않고, 이미 있으면 덮어쓰지 않는다.
+- 개인 PC의 두 키(llama, Gateway)는 `deploy/windows/02-configure.ps1`·`05-start.ps1`(공용 함수 `Initialize-NtisSecrets`)이 무작위로 생성한다. 값을 출력하지 않고, 이미 있으면 덮어쓰지 않는다.
 - `.env`와 `local-gateway/.env`는 `.gitignore`에 있다. 저장소, 문서, 채팅에 키를 붙여 넣지 않는다.
 - 키가 노출됐다면 해당 키만 새로 발급해 교체한다. Gateway 키는 `local-gateway/.env`와 Render `LOCAL_API_KEY`를 같이 바꾸고, llama 키는 `llama-api-key.txt`와 `local-gateway/.env`를 같이 바꾼 뒤 llama-server를 재시작한다.
 
@@ -101,7 +102,7 @@ Render 백엔드 (server.js, lib/ai 오케스트레이터)
 
 - Render와 Cloudflare 구간에서는 원문이 복호화되어 처리된다(TLS 종단). 신뢰 대상이다.
 - Cloudflare Tunnel은 아직 구성되지 않았다([docs/CLOUDFLARE.md](docs/CLOUDFLARE.md)). 그때까지 로컬 AI는 Render에서 접근할 수 없다.
-- `local-gateway/.env`는 NTFS 권한을 따로 제한하지 않는다(`secrets` 폴더만 제한). 연구실 PC는 단일 사용자 계정으로 운영한다고 가정한다.
+- `local-gateway/.env`는 NTFS 권한을 따로 제한하지 않는다(`secrets` 폴더만 제한). 개인 PC는 단일 사용자 계정으로 운영한다고 가정한다.
 - `LLAMA_BASE_URL`이 loopback인지는 검사하지 않는다. 잘못 입력하면 연구 원문이 다른 호스트로 갈 수 있으므로 `.env`를 고칠 때 `127.0.0.1`을 유지한다(후속 조치 대상).
 - `public/app.js`의 `errorHtml`은 오류 메시지를 이스케이프 없이 `innerHTML`에 넣는다. 서버 오류 문구는 고정 문자열이지만 방어적으로 이스케이프하는 것이 낫다(후속 조치 대상).
 - `/api/whoami`는 인증 없이 Render의 outbound IP를 알려 준다(진단용, 비밀 아님). 이 IP는 NTIS에 등록하는 정보라 노출 위험이 낮다.

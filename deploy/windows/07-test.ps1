@@ -62,6 +62,8 @@
   Also run the cloud fallback scenarios (kills and restarts the stack this script started).
 .PARAMETER ApplyLoraGate
   Remove the LoRA from local.json without asking when the gate says keep=false.
+.PARAMETER NoPrompt
+  Never ask a Y/N (setup runs 07 through a child process where a prompt would be invisible and wait out the timeout). A keep=false verdict is only recorded and printed with the guidance to run 07-test.ps1 -WithLoraGate directly.
 .PARAMETER Yes
   Accepted for wrapper compatibility. It does NOT remove the LoRA.
 .PARAMETER MaxMinutes
@@ -78,6 +80,7 @@ param(
   [switch]$WithLoraGate,
   [switch]$IncludeCloud,
   [switch]$ApplyLoraGate,
+  [switch]$NoPrompt,
   [switch]$Yes,
   [string]$ReportDir,
   [int]$MaxMinutes = 0
@@ -222,6 +225,9 @@ try {
       } elseif (-not $gate.PSObject.Properties['inconclusive'] -and -not $gate.keep) {
         $apply = $false
         if ($ApplyLoraGate) { Write-Host 'Remove the service LoRA from local.json? [auto: Y (-ApplyLoraGate)]'; $apply = $true }
+        elseif ($NoPrompt) {
+          Write-Host '[GATE] -NoPrompt: not asking. To act on this verdict (remove the service LoRA from local.json), run 07-test.ps1 -WithLoraGate directly and answer its Y/N.' -ForegroundColor Yellow
+        }
         else { $apply = Confirm-Ntis -Question 'Remove the service LoRA from local.json now?' -Kind restricted }
         if ($apply) {
           $j = Get-Content -Raw -Encoding UTF8 -LiteralPath $cfg.ConfigPath | ConvertFrom-Json

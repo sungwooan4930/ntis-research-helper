@@ -79,7 +79,7 @@ Task 9 구현 중 구현자가 멈춘 테스트를 정리하려고 `taskkill /IM
 ## 7. 미확인 사항
 
 - **Render에서 로컬 경로 전체**(Render → Cloudflare → Gateway)는 시험하지 못했다. 합성 데이터로 서버·Gateway를 같은 PC에서 연결한 시험만 했다.
-- **자동 실행**: `install-autostart.ps1`은 실행하지 않았다. S4U 세션(session 0)에서 GPU에 접근해 llama-server가 모델을 올릴 수 있는지 시험하지 않았다. 사용자가 관리자 권한으로 등록하고 재부팅한 뒤 확인해야 한다.
+- **자동 실행**: `install-autostart.ps1`은 실행하지 않았다. S4U 세션(session 0)에서 GPU에 접근해 llama-server가 모델을 올릴 수 있는지 시험하지 않았다. 이 방식은 개인 PC 이전에서 로그온 시 시작(`09-autostart`, 관리자 불필요)으로 대체되었다(10절).
 - 무인증 접근 차단(CLOUDFLARE.md 13단계)은 Tunnel이 없어 실행하지 못했다. 문서의 curl 명령은 Gateway 인증 시험(401 등)만 로컬에서 같은 방식으로 확인된 상태다.
 - Task 13의 검토 실패 14~25%는 수정 전 상태로 Gateway 경유 동시 부하에서 재현하지 못했다. 원인 진단은 직접 호출 기준이며, 프롬프트 수정 후 0/30이다. 원래 현상의 원인이 완전히 확인된 것은 아니다.
 - Groq 호출 실패의 원인 코드는 로그에 남지 않아, 한도 소진이라는 설명은 추정이다(20초 간격이면 12/12 성공).
@@ -108,7 +108,7 @@ Task 9 구현 중 구현자가 멈춘 테스트를 정리하려고 `taskkill /IM
 | 배포 결정 | 보류 또는 배포(DEPLOYMENT.md 0절). `main` 머지·푸시 승인 |
 | NTIS | `74.220.48.29` 승인 확인. 이후 IP가 바뀌면 재신청 |
 | Cloudflare | 기관 승인, 도메인, Zero Trust, Service Token 발급, Tunnel 구성(CLOUDFLARE.md) |
-| 자동 실행 | 관리자 PowerShell에서 `install-autostart.ps1` 실행, 재부팅, 로그인 전 GPU 접근 확인 |
+| 자동 실행 | 개인 PC에서 `deploy\windows\09-autostart.ps1 -Enable`(관리자 불필요, 로그온 시 시작). 로그온 후 `/health` 확인(개인 PC 실측 대기). 옛 `scripts\install-autostart.ps1`(S4U, 관리자)은 더 쓰지 않는다 |
 | 계정 | Groq 키 재발급 시 ZDR 재확인. OpenRouter는 변경 없음 |
 | UI | (선택) 클라우드 허용 안내 문구, 검토 분량 프롬프트 재조정 |
 
@@ -128,7 +128,7 @@ Task 9 구현 중 구현자가 멈춘 테스트를 정리하려고 `taskkill /IM
 | 6 | `01-install`, `02-configure`: 의존성, 기존 모델·llama.cpp 연결, 필요 시 공식 릴리스 설치(승인 후) |
 | 7 | `03-optimize`: 컨텍스트 16K 우선 단계적 탐색, 중단 후 재개 |
 | 8 | `04-benchmark`, `07-test`: 설정 기반 벤치마크·통합 테스트, 한국어 LoRA 품질 게이트 |
-| 9 | `make-report`, `setup`(`setup.cmd`): 보고서와 비밀 제외 번들 ZIP, 단계별 재시작 |
+| 9 | `make-report`, `setup`(`.\setup.cmd`): 보고서와 비밀 제외 번들 ZIP, 단계별 재시작 |
 | 10 | `08-update`(검증 태그, 자동 롤백), `10-rollback`, `09-autostart`(로그온 시), `make-package` |
 | 11 | `enable-tunnel`과 외부 연결 게이트(`deploy/lib/tunnel-gate.js`), `START-HERE.md`, 운영 문서 개인 PC 기준 갱신 |
 
@@ -149,7 +149,7 @@ Task 9 구현 중 구현자가 멈춘 테스트를 정리하려고 `taskkill /IM
 
 | 항목 | 상태 |
 |---|---|
-| 개인 PC에서 `setup.cmd` 실행(한국어 LoRA 복사 후) | 개인 PC 실측 대기 |
+| 개인 PC에서 `.\setup.cmd` 실행(한국어 LoRA 복사 후) | 개인 PC 실측 대기 |
 | 보고서 번들(`reports\<ts>-bundle.zip`)을 연구실로 가져와 검토, 설정·코드 개선, 태그 | 대기 |
 | 16K 컨텍스트가 8GB에서 가능한지, 지연 목표 충족 여부 | 개인 PC 실측 대기 |
 | 한국어 LoRA 적용 후 한자 혼입 0건, 스키마 성공률 | 개인 PC 실측 대기 |
