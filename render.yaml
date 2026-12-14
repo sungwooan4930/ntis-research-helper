@@ -9,7 +9,7 @@ services:
       - key: NTIS_API_KEY
         sync: false
       - key: LLM_PROVIDERS
-        value: groq,gemini,openrouter
+        value: groq,openrouter
       - key: GROQ_API_KEY
         sync: false
       - key: GEMINI_API_KEY
