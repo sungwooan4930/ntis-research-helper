@@ -38,13 +38,19 @@
       cloudFallback      -IncludeCloud only (null otherwise)
     skipped[]   { check, reason }
     scenarios[] { key, name, status pass|fail|unverified|skipped, evidence (numbers and codes only) }
-    quality     { quick, cases, evaluation{...revisedChars...}, review{...}, combined{ schemaOk, total, hanzi } }
-    loraGate    only with -WithLoraGate: { keep, reasons[], withLora, without, applied? } | { skipped } | { inconclusive }
+    quality     { quick, cases, evaluation{...revisedChars...}, review{...}, gate{ evaluation, review: {schemaOk,total,hanzi} }, combined (pooled, informational) }
+                A failing -Quick result is a 6-sample smoke check (6/6 required), not a statistical verdict.
+    loraGate    only with -WithLoraGate: { keep, reasons[], withLora{evaluation,review}, without{...}, quick, authoritative, applied? } | { skipped } | { inconclusive }
     error       only when the service could not be reached (checks gatewayAuth/unauthBlocked/outputValid = false)
 
   LoRA gate (-WithLoraGate): keep the service LoRA only if "30-case schema success >= 29/30 AND 0 hanzi AND not worse
-  than without the LoRA on both measures" (counts scale with the case count). The quality set runs with the configured
-  LoRA (inside the normal run) and again with llama-server restarted through 05-start.ps1 -NoLora. With no serviceLoras
+  than without the LoRA on both measures", judged PER TASK (evaluation and review each, then ANDed; counts scale with
+  the case count). The quality set runs with the configured LoRA (inside the normal run) and again with llama-server
+  restarted through 05-start.ps1 -NoLora. Both runs are verified through the llama-server CommandLine (with: contains
+  --lora and the configured file; without: no --lora) and the old llama must be gone before the baseline start;
+  otherwise loraGate is recorded as skipped with the reason.
+  -Quick gives an indicative verdict only (loraGate.quick=true, authoritative=false): no removal prompt, and
+  -ApplyLoraGate refuses with -Quick. Run -WithLoraGate without -Quick (30 cases per task) for a decision. With no serviceLoras
   configured it records loraGate { skipped: 'no service LoRA' }. If keep=false it offers to remove the LoRA from
   local.json (restricted prompt: -Yes never answers it; -ApplyLoraGate is the scripted opt-in); the write goes through
   Save-NtisConfigFile (validated, backed up, atomic). Needs a stack this script started (it has to restart llama-server).
@@ -59,7 +65,7 @@
 .PARAMETER Yes
   Accepted for wrapper compatibility. It does NOT remove the LoRA.
 .PARAMETER MaxMinutes
-  Hard time cap for the measurement (default: 18 with -Quick, else 90). On hitting it the partial results are written with "truncated": true and
+  Hard time cap for the WHOLE run, no-LoRA baseline included (default: 18 with -Quick, else 90). On hitting it the partial results are written with "truncated": true and
   passed=false.
 .PARAMETER ReportDir
   Output folder (default: a NEW <dataDir>\reports\<timestamp>\).
@@ -91,6 +97,11 @@ try {
   exit 1
 }
 
+if ($ApplyLoraGate -and $Quick) {
+  Write-Host '[FAIL] -ApplyLoraGate refuses to run with -Quick: a quick gate is indicative only (6 cases per task). Run 07-test -WithLoraGate -ApplyLoraGate (no -Quick).' -ForegroundColor Red
+  exit 2
+}
+
 function Invoke-NodeScript {
   param([string[]]$NodeArgs)
   $node = (Get-Command node -ErrorAction Stop).Source
@@ -101,6 +112,9 @@ function Invoke-NodeScript {
 $outDir = $null
 $exitCode = 1
 $startedAt = Get-Date
+$t0 = $startedAt
+$cap = if ($MaxMinutes -gt 0) { $MaxMinutes } elseif ($Quick) { 18 } else { 90 }   # whole-run budget (suite gets all of it, the no-LoRA set gets what is left)
+$withLoraVerified = $false
 $own = $false
 $flagExisted = $false
 try {
@@ -126,6 +140,10 @@ try {
       else { Write-Host '[WARN] service did not become healthy after 05-start.ps1' -ForegroundColor Yellow }
     } else {
       Write-Host '[OK] started the service for this run (it will be stopped at the end)'
+      if ($WithLoraGate -and @($cfg.serviceLoras).Count -gt 0) {
+        $cl0 = Get-ServiceLlamaCommandLine -Config $cfg
+        $withLoraVerified = [bool]($cl0 -and $cl0 -match '--lora' -and $cl0.IndexOf([string]@($cfg.serviceLoras)[0], [StringComparison]::OrdinalIgnoreCase) -ge 0)
+      }
     }
   }
 
@@ -138,7 +156,7 @@ try {
 
   $na = @($js, 'suite', '--config', $cfg.ConfigPath, '--out', $outFile)
   if ($Quick) { $na += '--quick' }
-  if ($MaxMinutes -gt 0) { $na += @('--max-minutes', "$MaxMinutes") }
+  $na += @('--max-minutes', "$cap")
   if ($IncludeCloud) { $na += '--include-cloud' }
   if ($own) { $na += '--own-stack' }
   if ($null -ne $build) { $na += @('--llama-build', "$build") }
@@ -149,51 +167,68 @@ try {
   if ($WithLoraGate -and (Test-Path -LiteralPath $outFile)) {
     $loras = @($cfg.serviceLoras)
     $res = Get-Content -Raw -Encoding UTF8 -LiteralPath $outFile | ConvertFrom-Json
-    $hasQuality = ($res.PSObject.Properties['quality'] -and $res.quality -and $res.quality.PSObject.Properties['combined'])
+    $hasQuality = ($res.PSObject.Properties['quality'] -and $res.quality -and $res.quality.PSObject.Properties['gate'])
     $skipReason = $null
     if ($loras.Count -eq 0) { $skipReason = 'no service LoRA' }
     elseif (-not $own) { $skipReason = 'service was already running: the gate must restart llama-server without the LoRA, which is only done on a stack this script started' }
+    elseif (-not $withLoraVerified) { $skipReason = 'with-LoRA run not verified: the llama-server CommandLine did not contain --lora and the configured LoRA' }
     elseif (-not $hasQuality) { $skipReason = 'the quality run with the LoRA produced no data' }
+    elseif (($cap - ((Get-Date) - $t0).TotalMinutes) -lt 2) { $skipReason = "time cap (-MaxMinutes $cap) reached before the no-LoRA baseline" }
+
+    $quickFlag = @(); if ($Quick) { $quickFlag = @('--quick') }
+    if (-not $skipReason) {
+      Write-Host '[..] LoRA gate: restarting llama-server WITHOUT the LoRA (config unchanged)'
+      $stopCode = Invoke-NtisStop -Config $cfg -FlagExisted $flagExisted
+      if ($stopCode -ne 0 -or (Get-ServiceProcess -Role llama -Config $cfg)) {
+        $skipReason = "could not stop llama-server before the no-LoRA baseline (06-stop exit $stopCode)"
+      } else {
+        $sc2 = Invoke-NtisStart -Config $cfg -NoLora
+        $cl = Get-ServiceLlamaCommandLine -Config $cfg
+        if ($sc2 -ne 0 -or -not (Test-NtisStackRunning -Config $cfg)) { $skipReason = "could not start llama-server without the LoRA (05-start exit $sc2)" }
+        elseif (-not $cl -or $cl -match '--lora') { $skipReason = 'no-LoRA baseline not verified: the new llama-server CommandLine is missing or still contains --lora' }
+      }
+    }
+    $withoutFile = Join-Path $outDir 'quality-without-lora.json'
+    if (-not $skipReason) {
+      $left = [Math]::Max(1, [int][Math]::Floor($cap - ((Get-Date) - $t0).TotalMinutes))
+      $qa = @($js, 'qualityset', '--config', $cfg.ConfigPath, '--out', $withoutFile, '--max-minutes', "$left") + $quickFlag
+      if ($null -ne $build) { $qa += @('--llama-build', "$build") }
+      $q2 = Invoke-NodeScript -NodeArgs $qa
+      if ($q2 -ne 0 -or -not (Test-Path -LiteralPath $withoutFile)) { $skipReason = "the quality set without the LoRA did not complete (node exit $q2)" }
+      else {
+        $wo = Get-Content -Raw -Encoding UTF8 -LiteralPath $withoutFile | ConvertFrom-Json
+        if ($wo.quality.PSObject.Properties['truncated'] -and $wo.quality.truncated) { $skipReason = 'the quality set without the LoRA was cut off by the time cap' }
+      }
+    }
+    # the no-LoRA stack must not stay up while we prompt / edit the config
+    if ($own) { [void](Invoke-NtisStop -Config $cfg -FlagExisted $flagExisted) }
 
     if ($skipReason) {
       [void](Invoke-NodeScript -NodeArgs @($cli, 'lora-gate', '--result', $outFile, '--skipped', $skipReason))
-      Write-Host "[GATE] skipped: $skipReason"
+      Write-Host "[GATE] skipped: $skipReason" -ForegroundColor Yellow
     } else {
-      Write-Host '[..] LoRA gate: restarting llama-server WITHOUT the LoRA (config unchanged)'
-      [void](Invoke-NtisStop -Config $cfg -FlagExisted $flagExisted)
-      $sc2 = Invoke-NtisStart -Config $cfg -NoLora
-      $withoutFile = Join-Path $outDir 'quality-without-lora.json'
-      $q2 = 1
-      if ($sc2 -eq 0 -and (Test-NtisStackRunning -Config $cfg)) {
-        $qa = @($js, 'qualityset', '--config', $cfg.ConfigPath, '--out', $withoutFile)
-        if ($Quick) { $qa += '--quick' }
-        if ($null -ne $build) { $qa += @('--llama-build', "$build") }
-        $q2 = Invoke-NodeScript -NodeArgs $qa
-      }
-      if ($q2 -ne 0 -or -not (Test-Path -LiteralPath $withoutFile)) {
-        $why = "could not run the quality set without the LoRA (05-start exit $sc2)"
-        [void](Invoke-NodeScript -NodeArgs @($cli, 'lora-gate', '--result', $outFile, '--skipped', $why))
-        Write-Host "[GATE] skipped: $why" -ForegroundColor Yellow
+      [void](Invoke-NodeScript -NodeArgs (@($cli, 'lora-gate', '--result', $outFile, '--without', $withoutFile) + $quickFlag))
+      $gate = (Get-Content -Raw -Encoding UTF8 -LiteralPath $outFile | ConvertFrom-Json).loraGate
+      if ($gate.PSObject.Properties['inconclusive']) {
+        Write-Host "[GATE] inconclusive: $($gate.inconclusive)" -ForegroundColor Yellow
+      } elseif ($gate.keep) {
+        Write-Host ('[GATE] keep: the service LoRA stays in local.json' + $(if ($Quick) { ' (quick gate is indicative only)' } else { '' }))
       } else {
-        [void](Invoke-NodeScript -NodeArgs @($cli, 'lora-gate', '--result', $outFile, '--without', $withoutFile))
-        $gate = (Get-Content -Raw -Encoding UTF8 -LiteralPath $outFile | ConvertFrom-Json).loraGate
-        if ($gate.PSObject.Properties['inconclusive']) {
-          Write-Host "[GATE] inconclusive: $($gate.inconclusive)" -ForegroundColor Yellow
-        } elseif ($gate.keep) {
-          Write-Host '[GATE] keep: the service LoRA stays in local.json'
-        } else {
-          Write-Host ('[GATE] DROP the LoRA: ' + (@($gate.reasons) -join '; ')) -ForegroundColor Yellow
-          $apply = $false
-          if ($ApplyLoraGate) { Write-Host 'Remove the service LoRA from local.json? [auto: Y (-ApplyLoraGate)]'; $apply = $true }
-          else { $apply = Confirm-Ntis -Question 'Remove the service LoRA from local.json now?' -Kind restricted }
-          if ($apply) {
-            $j = Get-Content -Raw -Encoding UTF8 -LiteralPath $cfg.ConfigPath | ConvertFrom-Json
-            $j.serviceLoras = @()
-            $bk = Save-NtisConfigFile -ConfigPath $cfg.ConfigPath -Text ($j | ConvertTo-Json -Depth 10) -BackupRoot (Join-Path $cfg.dataDir 'backups')
-            Write-Host "[OK] serviceLoras emptied in local.json (backup: $bk). Restart the service to apply."
-          }
-          [void](Invoke-NodeScript -NodeArgs @($cli, 'lora-gate', '--result', $outFile, '--applied', $(if ($apply) { 'true' } else { 'false' })))
+        Write-Host ('[GATE] LoRA would be dropped: ' + (@($gate.reasons) -join '; ')) -ForegroundColor Yellow
+      }
+      if ($Quick) {
+        Write-Host '[GATE] quick gate is indicative only; run 07-test -WithLoraGate (no -Quick) for a decision' -ForegroundColor Yellow
+      } elseif (-not $gate.PSObject.Properties['inconclusive'] -and -not $gate.keep) {
+        $apply = $false
+        if ($ApplyLoraGate) { Write-Host 'Remove the service LoRA from local.json? [auto: Y (-ApplyLoraGate)]'; $apply = $true }
+        else { $apply = Confirm-Ntis -Question 'Remove the service LoRA from local.json now?' -Kind restricted }
+        if ($apply) {
+          $j = Get-Content -Raw -Encoding UTF8 -LiteralPath $cfg.ConfigPath | ConvertFrom-Json
+          $j.serviceLoras = @()
+          $bk = Save-NtisConfigFile -ConfigPath $cfg.ConfigPath -Text ($j | ConvertTo-Json -Depth 10) -BackupRoot (Join-Path $cfg.dataDir 'backups')
+          Write-Host "[OK] serviceLoras emptied in local.json (backup: $bk). Restart the service to apply."
         }
+        [void](Invoke-NodeScript -NodeArgs @($cli, 'lora-gate', '--result', $outFile, '--applied', $(if ($apply) { 'true' } else { 'false' })))
       }
     }
   }

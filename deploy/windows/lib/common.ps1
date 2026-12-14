@@ -572,3 +572,13 @@ function Write-NtisFailureResult {
     return $f
   } catch { Write-Host "[WARN] could not write failure evidence: $($_.Exception.Message)" -ForegroundColor Yellow }
 }
+
+# CommandLine of the verified service llama-server (PID file + CommandLine check), or $null when it is not running.
+function Get-ServiceLlamaCommandLine {
+  param([Parameter(Mandatory)]$Config)
+  $p = Get-ServiceProcess -Role llama -Config $Config
+  if (-not $p) { return $null }
+  $c = Get-CimInstance Win32_Process -Filter "ProcessId=$($p.Id)" -ErrorAction SilentlyContinue
+  if ($c) { return [string]$c.CommandLine }
+  return $null
+}

@@ -76,7 +76,7 @@ const COMMANDS = {
     return r.ok ? 0 : 4;
   },
   // lora-gate --result <test-results.json> (--without <quality.json> | --skipped <reason> | --applied true|false): records `loraGate` in the
-  // results file and prints it. With --without, the "with" side is result.quality.combined. Exit 0 (the verdict is in the JSON).
+  // results file and prints it. With --without, both sides are quality.gate = { evaluation, review } (per-task counts). --quick-gate marks the verdict non-authoritative. Exit 0 (the verdict is in the JSON).
   'lora-gate'(ctx) {
     const fs = require('node:fs');
     const readJson = (f, what) => {
@@ -97,14 +97,17 @@ const COMMANDS = {
       gate = { skipped: ctx.flags.skipped };
     } else {
       if (typeof ctx.flags.without !== 'string') throw new ConfigError('USAGE', 'lora-gate requires --without <file>, --skipped <reason> or --applied <true|false>');
-      const withLora = ((readJson(ctx.flags.result, '--result').quality || {}).combined) || null;
-      const without = (readJson(ctx.flags.without, '--without').quality || {}).combined || null;
+      const withLora = ((readJson(ctx.flags.result, '--result').quality || {}).gate) || null;
+      const without = (readJson(ctx.flags.without, '--without').quality || {}).gate || null;
       try {
         const r = evaluateLoraGate(withLora, without);
         gate = { ...r, withLora, without };
       } catch (e) {
         gate = { inconclusive: e.message, withLora, without };
       }
+      // a --quick run (6 cases per task) is a smoke check: indicative only, never grounds for removing the LoRA
+      gate.quick = ctx.flags.quick === true;
+      gate.authoritative = !gate.quick && gate.inconclusive === undefined;
     }
     recordGate(ctx.flags.result, gate);
     ctx.out(JSON.stringify(gate));

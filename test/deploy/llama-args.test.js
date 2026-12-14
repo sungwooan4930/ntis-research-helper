@@ -153,12 +153,17 @@ test('cli lora-gate: records verdict / skipped in the results file', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ntis-lg-'));
   const res = path.join(dir, 'test-results.json');
   const wo = path.join(dir, 'q.json');
-  fs.writeFileSync(res, JSON.stringify({ passed: true, quality: { combined: { schemaOk: 60, total: 60, hanzi: 0 } } }));
-  fs.writeFileSync(wo, JSON.stringify({ quality: { combined: { schemaOk: 59, total: 60, hanzi: 2 } } }));
+  fs.writeFileSync(res, JSON.stringify({ passed: true, quality: { gate: { evaluation: { schemaOk: 30, total: 30, hanzi: 0 }, review: { schemaOk: 30, total: 30, hanzi: 0 } } } }));
+  fs.writeFileSync(wo, JSON.stringify({ quality: { gate: { evaluation: { schemaOk: 29, total: 30, hanzi: 2 }, review: { schemaOk: 30, total: 30, hanzi: 1 } } } }));
   const r = run(['lora-gate', '--result', res, '--without', wo]);
   assert.strictEqual(r.code, 0);
-  assert.strictEqual(JSON.parse(fs.readFileSync(res, 'utf8')).loraGate.keep, true);
-  fs.writeFileSync(wo, JSON.stringify({ quality: { combined: { schemaOk: 1, total: 6, hanzi: 0 } } }));
+  const g = JSON.parse(fs.readFileSync(res, 'utf8')).loraGate;
+  assert.strictEqual(g.keep, true);
+  assert.strictEqual(g.authoritative, true);
+  // --quick: same numbers, but indicative only
+  const q = JSON.parse(run(['lora-gate', '--result', res, '--without', wo, '--quick']).out);
+  assert.deepStrictEqual([q.quick, q.authoritative], [true, false]);
+  fs.writeFileSync(wo, JSON.stringify({ quality: { gate: { evaluation: { schemaOk: 1, total: 6, hanzi: 0 }, review: { schemaOk: 1, total: 6, hanzi: 0 } } } }));
   assert.ok(JSON.parse(run(['lora-gate', '--result', res, '--without', wo]).out).inconclusive);
   assert.strictEqual(run(['lora-gate', '--result', res, '--skipped', 'no service LoRA']).code, 0);
   assert.deepStrictEqual(JSON.parse(fs.readFileSync(res, 'utf8')).loraGate, { skipped: 'no service LoRA' });

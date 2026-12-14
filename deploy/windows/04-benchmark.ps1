@@ -98,7 +98,7 @@ try {
   $na = @($js, 'all', '--config', $cfg.ConfigPath, '--out', $outFile, '--direct-levels', '1,2', '--gateway-levels', '1,2')
   if ($Quick) { $na += '--quick' }
   if ($MaxMinutes -gt 0) { $na += @('--max-minutes', "$MaxMinutes") }
-  if ($own) { $na += '--own-stack' }
+  if ($own) { $na += '--own-stack' } else { $na += '--shared-stack' }
   if ($null -ne $build) { $na += @('--llama-build', "$build") }
   Write-Host "[..] benchmark running (results: $outFile)"
   & $node @na | Out-Host

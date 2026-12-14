@@ -338,7 +338,9 @@ async function main() {
   if (mode === 'direct' || mode === 'all') {
     await directRequest('evaluation', fixtures[0]); // 워밍업(결과 제외)
     for (const task of TASK_NAMES) for (const c of DIRECT_LEVELS) if (!overDeadline()) out.levels.push(await runLevel('direct', task, c));
-    if (!overDeadline()) out.cancellationRecovery = await cancellationRecovery();
+    // 04-benchmark가 이미 실행 중이던 스택을 재사용하면 --shared-stack: /slots는 다른 요청과 섞이므로 측정하지 않는다
+    if (flags['shared-stack'] === true && mode !== 'cancel') out.cancellationRecovery = { measurable: false, skipped: 'stack was not started by this run (--shared-stack): /slots is not attributable' };
+    else if (!overDeadline()) out.cancellationRecovery = await cancellationRecovery();
   }
   if (mode === 'cancel') out.cancellationRecovery = await cancellationRecovery();
   if (mode === 'diagnose') out.diagnose = await diagnose();

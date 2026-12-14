@@ -35,7 +35,7 @@
 //   }
 //   skipped: [ { check, reason } ]
 //   scenarios: [ { key, name, status: pass|fail|unverified|skipped, evidence(숫자·코드만) } ]
-//   quality: { quick, cases, evaluation, review, combined: { schemaOk, total, hanzi } }
+//   quality: { quick, cases, evaluation, review, gate: { evaluation, review: { schemaOk, total, hanzi } }, combined(참고용 합산) }
 //   loraGate: (07-test -WithLoraGate가 추가) { keep, reasons, withLora, without } | { skipped } | { inconclusive }
 // 종료 코드: 0 passed, 1 실패 또는 오류.
 
@@ -104,10 +104,17 @@ async function killGateway() {
   await waitUntil(async () => !(await httpOk(`${GATEWAY}/health`)), 15);
   return r.out;
 }
+// 05-start는 장수 자식(llama/Gateway)을 남기므로 파이프를 상속시키지 않는다: stdio 'ignore' + 'exit' 이벤트 + 기한 있는 /health 대기.
 function startLocal() {
   return new Promise((resolve) => {
-    execFile('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'deploy/windows/05-start.ps1', '-NoWatchdog', '-ConfigPath', CTX.configPath],
-      { windowsHide: true, timeout: 420000, cwd: ROOT }, (e) => resolve(!e));
+    const child = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'deploy/windows/05-start.ps1', '-NoWatchdog', '-ConfigPath', CTX.configPath],
+      { windowsHide: true, cwd: ROOT, stdio: 'ignore' });
+    const timer = setTimeout(() => { try { child.kill(); } catch { /* 이미 종료 */ } resolve(false); }, 420000);
+    child.on('error', () => { clearTimeout(timer); resolve(false); });
+    child.on('exit', async (code) => {
+      clearTimeout(timer);
+      resolve(code === 0 && (await waitUntil(stackUp, 60, 1000)));
+    });
   });
 }
 async function stackUp() {
@@ -513,7 +520,7 @@ async function runQ1(srv, idxs) {
         row.schemaOk = schemaOk(task, r.json);
         row.han = hasHan(r.json);
         if (task === 'review') row.revisedChars = len(r.json.revisedContent);
-        if (task === 'evaluation') { row.total = r.json.totalScore; row.suggestions = r.json.suggestions.length; }
+        if (task === 'evaluation') { row.total = r.json.totalScore; row.suggestions = (r.json.suggestions || []).length; }
         if (task === 'review') { row.strengths = r.json.strengths.length; row.weaknesses = r.json.weaknesses.length; }
       } else {
         const ev = r.requestId ? eventFor(srv, r.requestId) : null;
@@ -551,7 +558,13 @@ async function runQ1(srv, idxs) {
     rows,
     summary: {
       evaluation, review,
+      // informational only (pooled over both tasks): neither qualityOk nor the LoRA gate use it
       combined: { schemaOk: evaluation.success + review.success, total: evaluation.requests + review.requests, hanzi: evaluation.hanzi + review.hanzi },
+      // per-task counts: the LoRA gate (deploy/lib/lora-gate.js) judges each task on its own, then ANDs
+      gate: {
+        evaluation: { schemaOk: evaluation.success, total: evaluation.requests, hanzi: evaluation.hanzi },
+        review: { schemaOk: review.success, total: review.requests, hanzi: review.hanzi },
+      },
     },
   };
 }
@@ -598,7 +611,7 @@ async function quality(flags, args) {
   const evalCmp = []; const kwCmp = [];
   const numbers = (r) => (r.status === 200 ? {
     c: r.json.clarity.score, o: r.json.originality.score, f: r.json.feasibility.score, im: r.json.impact.score, total: r.json.totalScore,
-    suggestions: r.json.suggestions.length, summaryChars: len(r.json.summary), han: hasHan(r.json), ms: r.ms,
+    suggestions: (r.json.suggestions || []).length, summaryChars: len(r.json.summary), han: hasHan(r.json), ms: r.ms,
   } : { status: r.status, ms: r.ms });
   // Groq 무료 한도(분당 토큰/요청) 보호: 호출 사이 간격을 두고, 실패(쿨다운 진입)하면 쿨다운(60초)이 지난 뒤 새 서버로 1회 재시도
   let srvGcur = srvG;
@@ -703,13 +716,15 @@ async function suite(flags) {
       abortReleasesSlot: abortStates.some((s) => s === null) ? null : abortStates.every((s) => s === true),
       logNoLeak: state('leak') === true,
       qualityOk: qualityOkVal,
-      cloudFallback: cloudRan.length ? (cloudRan.every((r) => r.status !== FAIL) && cloudRan.some((r) => r.status === PASS)) : null,
+      // 미검증(unverified) 기록이 하나라도 있으면 판정하지 않는다(null + skipped 사유)
+    cloudFallback: cloudRan.length && !cloudRan.some((r) => r.status === UNV) ? (cloudRan.every((r) => r.status !== FAIL) && cloudRan.some((r) => r.status === PASS)) : null,
     };
     const skipped = [];
     for (const r of results.filter((x) => x.status === SKIP)) {
       const check = r.key.startsWith('abort') ? 'abortReleasesSlot' : r.key.startsWith('cloud') ? 'cloudFallback' : r.key;
       if (!skipped.some((x) => x.check === check)) skipped.push({ check, reason: r.evidence.reason });
     }
+    if (cloudRan.some((r) => r.status === UNV)) skipped.push({ check: 'cloudFallback', reason: `unverified cloud scenario(s): ${cloudRan.filter((r) => r.status === UNV).map((r) => r.key).join(', ')} (could not be confirmed, so no verdict)` });
     const truncated = overDeadline();
     const required = ['gatewayAuth', 'unauthBlocked', 'outputValid'].every((k) => checks[k] === true);
     const passed = !truncated && required && Object.values(checks).every((v) => v === null || v === true);
@@ -717,7 +732,10 @@ async function suite(flags) {
   };
   // 하드 상한: 요청 하나가 멈춰도 부분 결과(truncated:true, passed:false)를 저장하고 끝낸다
   const hard = setTimeout(() => {
-    try { DEADLINE = 0; finish({ ...buildBody(), passed: false, truncated: true }); console.log('hard time cap hit; partial results saved'); } finally { process.exit(1); }
+    try { DEADLINE = 0; finish({ ...buildBody(), passed: false, truncated: true }); console.log('hard time cap hit; partial results saved'); } finally {
+      for (const srv of children) { try { srv.child.kill(); } catch { /* 이미 종료 */ } } // 이 실행이 띄운 server.js 자식을 동기적으로 종료
+      process.exit(1);
+    }
   }, MAX_MIN * 60000 + 240000);
   snapshotLogBase();
   const step = async (key, name, fn) => { if (overDeadline()) skipRec(key, name, 'time cap (--max-minutes) reached before this step'); else await safe(key, name, fn); };
@@ -746,7 +764,7 @@ async function suite(flags) {
     const srv = await startServer('quality-local');
     try { const r = await runQ1(srv, idxs); qualityOkVal = !overDeadline() && qualityPass(r.summary); q = { quick, cases: idxs.length, ...r.summary }; } catch (e) { q = { quick, error: String((e && e.message) || e).slice(0, 200) }; } finally { await stopServer(srv); }
   } else q = { quick, error: 'stack not running after scenarios' };
-  record('Q1. 품질(평가·검토 스키마 성공·한자·수정본 분량)', qualityOkVal ? PASS : FAIL, q.error ? { error: q.error } : { combined: q.combined }, 'quality');
+  record('Q1. 품질(평가·검토 스키마 성공·한자·수정본 분량)', qualityOkVal ? PASS : FAIL, q.error ? { error: q.error } : { combined: q.combined, gate: q.gate }, 'quality');
 
   await safe('leak', '9. 로그 누출', async () => { scnLeak(); });
   await stopAllServers();
