@@ -582,6 +582,7 @@ test('gateway: authenticated /health reports nCtx and effectiveMaxChars; unauthe
     const j = await (await fetch(`${base}/health`, { headers: auth() })).json();
     assert.strictEqual(j.status, 'ok');
     assert.strictEqual(j.nCtx, 8192);
+    assert.ok(Number.isInteger(j.maxConcurrent) && j.maxConcurrent >= 1, 'maxConcurrent (Gateway concurrency) for the benchmark level cap');
     for (const name of ['evaluation', 'review', 'keywords']) {
       assert.ok(j.effectiveMaxChars[name] <= TASKS[name].maxInputChars);
     }

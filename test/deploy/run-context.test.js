@@ -40,3 +40,18 @@ test('run-context: loadRunContext meta carries loraFingerprint into the written 
   assert.match(w.loraFingerprint[0], /^[0-9a-f]{64}$/);
   assert.strictEqual(w.modelFile, 'model.gguf');
 });
+
+// I1: a single-slot service (personal profile -np 1 -> Gateway MAX_CONCURRENT_REQUESTS=1) must be able to pass the full benchmark.
+test('run-context: capGatewayLevels skips levels above the Gateway concurrency and records them', () => {
+  const { capGatewayLevels } = require('../../deploy/lib/run-context');
+  assert.deepStrictEqual(capGatewayLevels([1, 2], 1), { run: [1], skipped: [{ concurrency: 2, skipped: 'above-slot-limit', limit: 1 }] });
+  assert.deepStrictEqual(capGatewayLevels([1, 2], 2), { run: [1, 2], skipped: [] });
+  assert.deepStrictEqual(capGatewayLevels([1, 2, 4, 8], 2).run, [1, 2]);
+  assert.deepStrictEqual(capGatewayLevels([1, 2, 4, 8], 2).skipped.map((s) => s.concurrency), [4, 8]);
+  // unknown limit (older Gateway without maxConcurrent in /health): measure everything as before
+  assert.deepStrictEqual(capGatewayLevels([1, 2], null), { run: [1, 2], skipped: [] });
+  assert.deepStrictEqual(capGatewayLevels([1, 2], 0), { run: [1, 2], skipped: [] });
+  // nothing at or below the limit: the limit itself is measured, so the gate still has a gateway level
+  assert.deepStrictEqual(capGatewayLevels([2, 4], 1), { run: [1], skipped: [{ concurrency: 2, skipped: 'above-slot-limit', limit: 1 }, { concurrency: 4, skipped: 'above-slot-limit', limit: 1 }] });
+  assert.deepStrictEqual(capGatewayLevels([], 1), { run: [], skipped: [] });
+});

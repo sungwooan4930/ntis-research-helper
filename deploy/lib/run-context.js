@@ -77,4 +77,18 @@ function writeJsonAtomic(file, obj) {
   fs.renameSync(tmp, file);
 }
 
-module.exports = { loraFingerprint, parseCliArgs, loadRunContext, tsStamp, writeJsonAtomic };
+// Gateway benchmark levels above the Gateway's effective concurrency (MAX_CONCURRENT_REQUESTS = llama -np slots) only measure
+// queueing by design: the extra requests wait in the Gateway queue (max 10 s) and then get 429, or time out while llama
+// serializes them. Such levels are skipped and recorded, so a single-slot service can pass. maxConcurrent unknown (null,
+// e.g. an older Gateway without it in /health) -> every level runs. If no level is left, the limit itself is measured.
+// -> { run: [levels], skipped: [{ concurrency, skipped: 'above-slot-limit', limit }] }
+function capGatewayLevels(levels, maxConcurrent) {
+  const all = Array.isArray(levels) ? levels : [];
+  if (!Number.isInteger(maxConcurrent) || maxConcurrent < 1) return { run: [...all], skipped: [] };
+  const run = all.filter((c) => c <= maxConcurrent);
+  const skipped = all.filter((c) => c > maxConcurrent).map((c) => ({ concurrency: c, skipped: 'above-slot-limit', limit: maxConcurrent }));
+  if (run.length === 0 && all.length > 0) run.push(maxConcurrent);
+  return { run, skipped };
+}
+
+module.exports = { loraFingerprint, parseCliArgs, loadRunContext, tsStamp, writeJsonAtomic, capGatewayLevels };

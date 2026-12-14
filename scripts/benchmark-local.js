@@ -17,7 +17,8 @@
 //               jsonSuccessOk: boolean,     // 모든 레벨 JSON 성공률 >= 0.9
 //               noOom: boolean }            // 로그에 out of memory 0건(로그를 읽지 못하면 false)
 //   truncated(boolean: --max-minutes 상한에 걸려 일부만 측정 -> passed=false), maxMinutes
-//   mode, quick, ownStack(04-benchmark가 스택을 직접 띄웠는지: --own-stack), fixtures, gatewayInfo(/health의 수치·불리언만), levels[ { raw: 요청별 수치, summary: { mode, task, concurrency, requests, completed,
+//   mode, quick, ownStack(04-benchmark가 스택을 직접 띄웠는지: --own-stack), fixtures, gatewayInfo(/health의 수치·불리언만),
+//   skippedLevels[ { mode:'gateway', task, concurrency, skipped:'above-slot-limit', limit } ] (Gateway 동시 처리 수를 넘는 레벨은 측정하지 않음), levels[ { raw: 요청별 수치, summary: { mode, task, concurrency, requests, completed,
 //     p50LatencyMs, p95LatencyMs, perRequestTpsAvg, aggregateTps, ppTpsAvg, tgTpsAvg, jsonSuccessRate,
 //     peakVramMiB, peakLlamaRamMiB, oomCount, [direct: ttftP50Ms, ttftP95Ms, failures] [gateway: queueP50Ms, rate429, otherFailures] } } ]
 //   cancellationRecovery (direct/all), totalOomInLog, summary: { directTgTpsC1, directPpTpsC1, p50LatencyMsC1, p95LatencyMsC1, rate429Max }
@@ -27,7 +28,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn, execFile } = require('node:child_process');
 const { TASKS } = require('../lib/ai/tasks');
-const { parseCliArgs, loadRunContext, tsStamp, writeJsonAtomic } = require('../deploy/lib/run-context');
+const { parseCliArgs, loadRunContext, tsStamp, writeJsonAtomic, capGatewayLevels } = require('../deploy/lib/run-context');
 const { validateOutput } = require('../lib/ai/validator');
 const { buildRequestBody } = require('../local-gateway/inference');
 
@@ -346,8 +347,13 @@ async function main() {
   if (mode === 'diagnose') out.diagnose = await diagnose();
   if (mode === 'gateway' || mode === 'all' || mode === 'review-gw') {
     const gwKey = C.gatewayKey;
+    // cap at the Gateway's effective concurrency (authenticated /health maxConcurrent = llama slots, set by Start-NtisGateway)
+    const gwMax = out.gatewayInfo && Number.isInteger(out.gatewayInfo.maxConcurrent) ? out.gatewayInfo.maxConcurrent : null;
+    const capped = capGatewayLevels(GATEWAY_LEVELS, gwMax);
+    out.skippedLevels = TASK_NAMES.flatMap((task) => capped.skipped.map((s) => ({ mode: 'gateway', task, ...s })));
+    for (const s of out.skippedLevels) console.log(`skip gateway ${s.task} c=${s.concurrency}: above-slot-limit (Gateway max concurrency ${s.limit})`);
     await gatewayRequest('evaluation', fixtures[0], `warm-${Date.now()}`, gwKey);
-    for (const task of TASK_NAMES) for (const c of GATEWAY_LEVELS) { if (overDeadline()) break; out.levels.push(await runLevel('gateway', task, c, gwKey)); await sleep(1500); }
+    for (const task of TASK_NAMES) for (const c of capped.run) { if (overDeadline()) break; out.levels.push(await runLevel('gateway', task, c, gwKey)); await sleep(1500); }
   }
   out.totalOomInLog = oomSince(offset0);
   const j = judge(out.levels, out.totalOomInLog);

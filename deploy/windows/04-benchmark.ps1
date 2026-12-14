@@ -3,7 +3,10 @@
   Measure this PC's local AI speed and stability (benchmark-results.json).
 .DESCRIPTION
   Runs scripts\benchmark-local.js against the service llama-server (direct) and the Gateway at concurrency 1 and 2
-  (-Quick: concurrency 1 only, fewer requests) with the synthetic proposals in test\fixtures\proposals, then writes
+  (-Quick: concurrency 1 only, fewer requests) with the synthetic proposals in test\fixtures\proposals.
+  Gateway levels above the Gateway's concurrency (MAX_CONCURRENT_REQUESTS = llama -np slots, e.g. 1 on the personal profile)
+  are not measured and are listed in skippedLevels (skipped: above-slot-limit): extra requests only queue by design.
+  Then it writes
   <dataDir>\reports\<yyyyMMdd-HHmmss>\benchmark-results.json (or -ReportDir).
   Ports, keys (secretsDir) and log paths come from config\local.json. The file contains numbers only: no prompt text,
   no responses, no keys.
@@ -20,7 +23,7 @@
     criteria       levelsCompleted  every level completed at least one request
                    jsonSuccessOk    every level JSON success rate >= 0.9
                    noOom            0 "out of memory" lines in llama-server.err.log (unreadable log = false)
-    mode, quick, ownStack, fixtures, gatewayInfo
+    mode, quick, ownStack, fixtures, gatewayInfo (includes maxConcurrent), skippedLevels
     levels[]       { summary: { mode direct|gateway, task, concurrency, requests, completed, p50LatencyMs, p95LatencyMs,
                      perRequestTpsAvg, aggregateTps, ppTpsAvg, tgTpsAvg, jsonSuccessRate, peakVramMiB, peakLlamaRamMiB,
                      oomCount, direct: ttftP50Ms/ttftP95Ms/failures, gateway: queueP50Ms/rate429/otherFailures },

@@ -181,6 +181,16 @@ function Stop-NtisRole {
   return $stopped
 }
 
+# Slot count of a llama-server argument list: the integer after -np (>= 1), else 0 (no explicit slots).
+function Get-NtisLlamaSlots {
+  param([string[]]$LlamaArgs)
+  $a = @($LlamaArgs)
+  for ($i = 0; $i -lt $a.Count - 1; $i++) {
+    if ($a[$i] -eq '-np') { $n = 0; if ([int]::TryParse("$($a[$i + 1])", [ref]$n) -and $n -ge 1) { return $n }; return 0 }
+  }
+  return 0
+}
+
 # Start the Gateway with keys from secretsDir injected through the process environment (single source of keys).
 # The variables are set only for the duration of Start-Process; prior PORT / LLAMA_BASE_URL values are restored,
 # the two key variables are removed. Writes <role>.pid; the caller waits for /health.
@@ -195,9 +205,13 @@ function Start-NtisGateway {
   $prevBase = [Environment]::GetEnvironmentVariable('LLAMA_BASE_URL', 'Process')
   $prevKv = [Environment]::GetEnvironmentVariable('LLAMA_KV_UNIFIED', 'Process')
   $prevTo = [Environment]::GetEnvironmentVariable('GATEWAY_TASK_TIMEOUT_MS', 'Process')
+  $prevMc = [Environment]::GetEnvironmentVariable('MAX_CONCURRENT_REQUESTS', 'Process')
   # Explicit -np (without --kv-unified) gives llama per-slot KV: the Gateway must not divide /props n_ctx again.
   if (-not $PSBoundParameters.ContainsKey('LlamaArgs')) { $LlamaArgs = @((Get-LlamaLaunch -Config $Config).args) }
   $kvSplit = (@($LlamaArgs) -contains '-np') -and -not (@($LlamaArgs) -contains '--kv-unified')
+  # Gateway concurrency = llama slots (-np N = the effective "parallel" of the config or the optimize candidate). More requests than
+  # slots would wait inside llama while their Gateway timer runs (I1). No -np (unified / auto slots): keep the Gateway default.
+  $slots = Get-NtisLlamaSlots -LlamaArgs $LlamaArgs
   try {
     $env:LLAMA_API_KEY = (Get-Content -Raw (Join-Path $Config.secretsDir 'llama-api-key.txt')).Trim()
     $env:GATEWAY_API_KEY = (Get-Content -Raw (Join-Path $Config.secretsDir 'gateway-api-key.txt')).Trim()
@@ -205,6 +219,7 @@ function Start-NtisGateway {
     $env:PORT = [string][int]$Config.servicePorts.gateway
     if ($kvSplit) { $env:LLAMA_KV_UNIFIED = 'false' } else { Remove-Item Env:LLAMA_KV_UNIFIED -ErrorAction SilentlyContinue }
     if ($TaskTimeoutMs -gt 0) { $env:GATEWAY_TASK_TIMEOUT_MS = [string]$TaskTimeoutMs } else { Remove-Item Env:GATEWAY_TASK_TIMEOUT_MS -ErrorAction SilentlyContinue }
+    if ($slots -ge 1) { $env:MAX_CONCURRENT_REQUESTS = [string]$slots } else { Remove-Item Env:MAX_CONCURRENT_REQUESTS -ErrorAction SilentlyContinue }
     $g = Start-Process -FilePath $node -ArgumentList @('local-gateway/server.js') -WorkingDirectory (Get-RepoRoot) `
       -WindowStyle Hidden -PassThru `
       -RedirectStandardOutput (Join-Path $LogDir "$LogPrefix.out.log") `
@@ -215,6 +230,7 @@ function Start-NtisGateway {
     if ($null -ne $prevBase) { $env:LLAMA_BASE_URL = $prevBase } else { Remove-Item Env:LLAMA_BASE_URL -ErrorAction SilentlyContinue }
     if ($null -ne $prevKv) { $env:LLAMA_KV_UNIFIED = $prevKv } else { Remove-Item Env:LLAMA_KV_UNIFIED -ErrorAction SilentlyContinue }
     if ($null -ne $prevTo) { $env:GATEWAY_TASK_TIMEOUT_MS = $prevTo } else { Remove-Item Env:GATEWAY_TASK_TIMEOUT_MS -ErrorAction SilentlyContinue }
+    if ($null -ne $prevMc) { $env:MAX_CONCURRENT_REQUESTS = $prevMc } else { Remove-Item Env:MAX_CONCURRENT_REQUESTS -ErrorAction SilentlyContinue }
   }
   Set-Content -Path (Join-Path $RunDir 'gateway.pid') -Value $g.Id -Encoding ascii
   return $g

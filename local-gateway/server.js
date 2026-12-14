@@ -121,7 +121,8 @@ function createGatewayApp({ config, fetchImpl = fetch }) {
   app.get('/health', async (req, res) => {
     if (!isAuthorized(req.headers.authorization, config.gatewayApiKey)) return res.json({ status: 'ok' });
     try {
-      return res.json({ status: 'ok', ...(await probe.effectiveMaxChars()) /* nCtx = 요청당 컨텍스트(통합 KV면 풀/동시 요청 수) */ });
+      // maxConcurrent: 동시에 llama로 보내는 요청 수(MAX_CONCURRENT_REQUESTS). 벤치마크가 이 값을 넘는 레벨을 건너뛴다.
+      return res.json({ status: 'ok', maxConcurrent: config.maxConcurrent, ...(await probe.effectiveMaxChars()) /* nCtx = 요청당 컨텍스트(통합 KV면 풀/동시 요청 수) */ });
     } catch (_) {
       return res.json({ status: 'ok' });
     }
