@@ -25,7 +25,7 @@ git clone https://github.com/sungwooan4930/ntis-research-helper.git
 cd C:\ntis-research-helper
 ```
 
-성공하면 이렇게 보입니다: `Cloning into 'ntis-research-helper'...` 뒤에 `done.`이 나오고, `dir`에 `.\setup.cmd`, `START-HERE.md`, `deploy` 폴더가 보입니다.
+성공하면 이렇게 보입니다: `Cloning into 'ntis-research-helper'...` 뒤에 `done.`이 나오고, `dir`에 `START-HERE.md`, `deploy` 폴더, 그리고 `setup`으로 시작하는 `.cmd` 파일이 보입니다.
 
 git이 없으면: GitHub 저장소 페이지의 Code, Download ZIP으로 받아 풀고 그 폴더로 `cd` 합니다. (나중에 업데이트하려면 git이 필요합니다. 6절)
 

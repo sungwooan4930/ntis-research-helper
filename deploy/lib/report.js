@@ -143,7 +143,7 @@ function recommendSection(R) {
   } else {
     const nm = new Set(arr(r.notMeasured));
     if (r.tier === 'NONE') {
-      L.push('> **서비스 가능한 설정 없음** — 제외 규칙을 통과한 후보가 하나도 없습니다. 더 작은 모델로 "setup.cmd -From 03"(또는 03-optimize -ModelPath)을 다시 시도해야 합니다.', '');
+      L.push('> **서비스 가능한 설정 없음** — 제외 규칙을 통과한 후보가 하나도 없습니다. 더 작은 모델로 ".\\setup.cmd -From 03"(또는 03-optimize -ModelPath)을 다시 시도해야 합니다.', '');
     } else if (r.tier === '8K') {
       L.push('> 16K 미달: 요청당 컨텍스트가 8K 수준입니다. Gateway가 유효 입력 한도를 낮춥니다.', '');
     }

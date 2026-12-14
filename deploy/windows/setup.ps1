@@ -309,7 +309,7 @@ for ($i = $fromIdx; $i -lt $Steps.Count; $i++) {
     Write-Host ("[OK] step {0} done" -f $name) -ForegroundColor Green
   } elseif ($name -eq '03' -and $code -eq 4) {
     Set-StepRec $name 'none' 4 $started
-    Write-Host '[NONE] 03 found no serviceable configuration. 04 and 07 are skipped; the report will show the exclusion reasons. To try another model: 03-optimize.ps1 -ModelPath <gguf>, or after changing the config run: setup.cmd -From 03' -ForegroundColor Yellow
+    Write-Host '[NONE] 03 found no serviceable configuration. 04 and 07 are skipped; the report will show the exclusion reasons. To try another model: 03-optimize.ps1 -ModelPath <gguf>, or after changing the config run: .\setup.cmd -From 03' -ForegroundColor Yellow
   } elseif ($code -eq 3) {
     Set-StepRec $name 'yield' 3 $started
     Write-Host '[YIELD] exit 3: the GPU is in use (another llama-server / personal chat server / low free VRAM), another optimize run is active, or the config is missing.' -ForegroundColor Yellow

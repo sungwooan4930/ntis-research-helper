@@ -60,6 +60,26 @@ test('doc paths: every setup.cmd in START-HERE is written .\\setup.cmd (PowerShe
   assert.strictEqual(ok.length, all.length);
 });
 
+test('doc paths: every printed "setup.cmd -From" in report.js and setup.ps1 carries the .\\ prefix', () => {
+  let total = 0;
+  for (const rel of ['deploy/lib/report.js', 'deploy/windows/setup.ps1']) {
+    for (const line of read(rel).split(/\r?\n/)) {
+      // JS source writes the backslash as ".\\"; PowerShell source writes ".\"
+      const re = /(\.\\{1,2})?setup\.cmd -From/g;
+      let m;
+      while ((m = re.exec(line))) {
+        total++;
+        assert.ok(m[1], `${rel}: bare "setup.cmd -From": ${line.trim().slice(0, 120)}`);
+      }
+    }
+  }
+  assert.ok(total >= 3, `expected several setup.cmd -From strings, found ${total}`);
+});
+
+test('doc paths: START-HERE does not claim dir lists .\\setup.cmd', () => {
+  assert.ok(!/`dir`[^\n]*`\.\\setup\.cmd`/.test(read('START-HERE.md')));
+});
+
 test('doc paths: START-HERE tells the user to copy the first printed powershell line as-is, and warns -From 02 re-runs 03', () => {
   const t = read('START-HERE.md');
   assert.ok(t.includes('첫 번째 명령(`powershell`로 시작하는 줄)'));
