@@ -1,6 +1,6 @@
 ﻿# 공용 함수 (dot-source 전용) / Shared helpers for deploy/windows scripts.
 # PowerShell 5.1. All paths and ports come from config/local.json via the Node CLI.
-$script:RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
+$script:RepoRoot = if ($env:NTIS_REPO_ROOT) { (Resolve-Path -LiteralPath $env:NTIS_REPO_ROOT).Path } else { (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path }   # NTIS_REPO_ROOT: 10-rollback runs from a pre-update snapshot of the scripts
 $script:DefaultConfigPath = Join-Path $script:RepoRoot 'config\local.json'
 $script:CliJs = Join-Path $script:RepoRoot 'deploy\cli.js'
 
@@ -581,4 +581,88 @@ function Get-ServiceLlamaCommandLine {
   $c = Get-CimInstance Win32_Process -Filter "ProcessId=$($p.Id)" -ErrorAction SilentlyContinue
   if ($c) { return [string]$c.CommandLine }
   return $null
+}
+
+# ---- release / update helpers (08-update, 10-rollback, make-package, release-tag) ----
+
+# Quote items into one Windows command line.
+function ConvertTo-NtisArgLine {
+  param([string[]]$Items)
+  return (@($Items | ForEach-Object { if ($_ -eq '' -or $_ -match '[\s"]') { '"' + ($_ -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"' } else { $_ } }) -join ' ')
+}
+
+# git with a deadline and no credential prompts. $Repo = $null runs without -C (e.g. ls-remote of a URL). Returns @{ Code; Out; Err }.
+function Invoke-NtisGit {
+  param([string]$Repo, [Parameter(Mandatory)][string[]]$GitArgs, [int]$TimeoutSec = 120, [string]$StdIn = $null)
+  $git = (Get-Command git -ErrorAction Stop).Source
+  $psi = New-Object System.Diagnostics.ProcessStartInfo
+  $psi.FileName = $git
+  $all = @('-c', 'core.quotepath=off')
+  if ($Repo) { $all += @('-C', $Repo) }
+  $psi.Arguments = ConvertTo-NtisArgLine ($all + $GitArgs)
+  $psi.UseShellExecute = $false
+  $psi.CreateNoWindow = $true
+  $psi.RedirectStandardOutput = $true
+  $psi.RedirectStandardError = $true
+  $psi.RedirectStandardInput = ($null -ne $StdIn)
+  $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
+  $psi.StandardErrorEncoding = [Text.Encoding]::UTF8
+  $psi.EnvironmentVariables['GIT_TERMINAL_PROMPT'] = '0'
+  $p = [System.Diagnostics.Process]::Start($psi)
+  if ($null -ne $StdIn) {
+    $bytes = (New-Object Text.UTF8Encoding($false)).GetBytes($StdIn)
+    $p.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
+    $p.StandardInput.Close()
+  }
+  $errTask = $p.StandardError.ReadToEndAsync()
+  $outTask = $p.StandardOutput.ReadToEndAsync()
+  if (-not $p.WaitForExit($TimeoutSec * 1000)) {
+    try { & taskkill.exe /F /T /PID $p.Id 2>&1 | Out-Null } catch { }   # our own child tree, by PID
+    return @{ Code = -1; Out = ''; Err = "git timed out after ${TimeoutSec}s" }
+  }
+  $p.WaitForExit()
+  return @{ Code = $p.ExitCode; Out = $outTask.Result.TrimEnd(); Err = $errTask.Result.Trim() }
+}
+
+# Run a program with a hard deadline; output goes to temp files (never an inherited pipe). On timeout the child process tree
+# (our own PID) is killed. Returns @{ Code; TimedOut; Tail } where Tail = last lines of stdout+stderr.
+function Invoke-NtisDeadline {
+  param([Parameter(Mandatory)][string]$File, [string[]]$ArgList = @(), [int]$TimeoutSec = 300, [string]$WorkDir, [int]$TailLines = 15)
+  $tmp = Join-Path ([IO.Path]::GetTempPath()) ('ntis-dl-' + [Guid]::NewGuid().ToString('N'))
+  $outF = "$tmp.out"; $errF = "$tmp.err"
+  try {
+    $sp = @{ FilePath = $File; WindowStyle = 'Hidden'; PassThru = $true; RedirectStandardOutput = $outF; RedirectStandardError = $errF }
+    if ($ArgList.Count -gt 0) { $sp.ArgumentList = (ConvertTo-NtisArgLine $ArgList) }
+    if ($WorkDir) { $sp.WorkingDirectory = $WorkDir }
+    $p = Start-Process @sp
+    $null = $p.Handle
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    while (-not $p.HasExited -and $sw.Elapsed.TotalSeconds -lt $TimeoutSec) { Start-Sleep -Milliseconds 500 }
+    $timedOut = -not $p.HasExited
+    if ($timedOut) { try { & taskkill.exe /F /T /PID $p.Id 2>&1 | Out-Null } catch { } ; $code = -1 }
+    else { $p.WaitForExit(); $code = $p.ExitCode; if ($null -eq $code -or "$code" -eq '') { $code = -2 } }
+    $lines = @()
+    foreach ($f in $outF, $errF) { if (Test-Path -LiteralPath $f) { $lines += @(Get-Content -LiteralPath $f -ErrorAction SilentlyContinue) } }
+    $tail = @($lines | Select-Object -Last $TailLines) -join "`n"
+    return @{ Code = $code; TimedOut = $timedOut; Tail = $tail }
+  } finally { Remove-Item -LiteralPath $outF, $errF -Force -ErrorAction SilentlyContinue }
+}
+
+# npm (npm.cmd) through cmd.exe with a deadline, in $WorkDir. Returns the Invoke-NtisDeadline result.
+function Invoke-NtisNpm {
+  param([Parameter(Mandatory)][string]$WorkDir, [Parameter(Mandatory)][string]$NpmArgs, [int]$TimeoutSec = 900)
+  return (Invoke-NtisDeadline -File 'cmd.exe' -ArgList @('/d', '/c', "npm $NpmArgs") -TimeoutSec $TimeoutSec -WorkDir $WorkDir)
+}
+
+function Get-NtisFileSha256 {
+  param([Parameter(Mandatory)][string]$Path)
+  if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
+  return (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash.ToLowerInvariant()
+}
+
+# deploy/release-cli.js (dependency-free release tooling). -Script lets 08-update use its pre-update snapshot.
+function Invoke-NtisReleaseCli {
+  param([Parameter(Mandatory)][string[]]$CliArgs, [string]$StdIn = $null, [string]$Script)
+  if (-not $Script) { $Script = Join-Path $script:RepoRoot 'deploy\release-cli.js' }
+  return (Invoke-NtisCli -CliArgs $CliArgs -StdIn $StdIn -Script $Script -TimeoutSec 120)
 }

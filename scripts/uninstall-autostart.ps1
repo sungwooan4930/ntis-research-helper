@@ -1,22 +1,11 @@
-﻿# 자동 실행 작업 제거 / Remove startup task NTIS-AI-Local
-Set-StrictMode -Version Latest
+# Wrapper: removes ONLY the scheduled task named exactly "NTIS-AI-Local" (the old at-startup/S4U one or the new logon one),
+# after a Y/N, through deploy\windows\09-autostart.ps1 -Disable. Other tasks are never touched.
+# If Windows says access denied (the old S4U task was created as administrator), run this in an administrator PowerShell.
+param([string]$ConfigPath, [switch]$WhatIf)
 $ErrorActionPreference = 'Stop'
-
-$TaskName = 'NTIS-AI-Local'
-try {
-  $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-  if (-not $isAdmin) {
-    Write-Host '[FAIL] 관리자 권한이 필요합니다. / Administrator rights required.' -ForegroundColor Red
-    exit 1
-  }
-  if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
-    Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
-    Write-Host "[OK] 작업 '$TaskName' 제거 / removed"
-  } else {
-    Write-Host "[SKIP] 작업 '$TaskName' 없음 / not registered"
-  }
-  exit 0
-} catch {
-  Write-Host "[FAIL] $($_.Exception.Message)" -ForegroundColor Red
-  exit 1
-}
+$target = Join-Path $PSScriptRoot '..\deploy\windows\09-autostart.ps1'
+$a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $target)
+if ($ConfigPath) { $a += @('-ConfigPath', $ConfigPath) }
+if ($WhatIf) { $a += '-WhatIf' } else { $a += '-Disable' }
+& powershell.exe @a
+exit $LASTEXITCODE

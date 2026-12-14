@@ -63,4 +63,7 @@ function redactReport(input, { home } = {}) {
   return walk(input, homeRegex(home), false);
 }
 
-module.exports = { redactReport };
+// Provider-key shapes only (no Bearer / hex / generic heuristics): shared with deploy/lib/secret-scan.js.
+const PREFIX_KEY_PATTERNS = KEY_PATTERNS.filter((p) => !/^Bearer/.test(p.source));
+
+module.exports = { redactReport, PREFIX_KEY_PATTERNS };

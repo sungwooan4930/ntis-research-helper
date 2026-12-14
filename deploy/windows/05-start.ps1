@@ -15,6 +15,29 @@ function ConvertTo-ArgString([string[]]$Args_) {
   ($Args_ | ForEach-Object { if ($_ -match '[\s"]' -or $_ -eq '') { '"' + ($_ -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"' } else { $_ } }) -join ' '
 }
 
+# Watchdog (idempotent): started once per config, also when the GPU is busy so it can retry later.
+function Start-NtisWatchdogOnce {
+  param([Parameter(Mandatory)]$Config)
+  $runDir = Get-RunDir $Config
+  $wdPidFile = Join-Path $runDir 'watchdog.pid'
+  $wdAlive = $false
+  if (Test-Path $wdPidFile) {
+    $wid = 0
+    if ([int]::TryParse(("$(Get-Content $wdPidFile | Select-Object -First 1)").Trim(), [ref]$wid)) {
+      $c = Get-CimInstance Win32_Process -Filter "ProcessId=$wid" -ErrorAction SilentlyContinue
+      $wdAlive = [bool]($c -and $c.CommandLine -match 'watchdog\.ps1')
+    }
+  }
+  if ($wdAlive) {
+    Write-Host '[SKIP] watchdog 이미 실행 중 / already running'
+  } else {
+    $wd = Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -PassThru -ArgumentList (ConvertTo-ArgString @(
+        '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'watchdog.ps1'), '-ConfigPath', $Config.ConfigPath))
+    Set-Content -Path $wdPidFile -Value $wd.Id -Encoding ascii
+    Write-Host "[OK] watchdog 시작 (PID $($wd.Id)) / started"
+  }
+}
+
 try {
   $cfg = Get-NtisConfig -ConfigPath $ConfigPath
 } catch {
@@ -67,6 +90,8 @@ try {
     $gpu = Test-GpuAvailable -Config $cfg
     if (-not $gpu.ok) {
       Write-GpuYieldMessage -Gpu $gpu -Config $cfg
+      # GPU 양보 중에도 watchdog은 띄운다: GPU가 비면 5분 간격 재시도로 자동 복귀 (로그온 자동 시작 시나리오)
+      if (-not $NoWatchdog) { Start-NtisWatchdogOnce -Config $cfg }
       exit 3
     }
     $launch = Get-LlamaLaunch -Config $cfg -NoLora:$NoLora
@@ -100,25 +125,7 @@ try {
   }
 
   # 3) Watchdog (watchdog.ps1이 자신을 -NoWatchdog로 부르므로 재귀하지 않음)
-  if (-not $NoWatchdog) {
-    $wdPidFile = Join-Path $RunDir 'watchdog.pid'
-    $wdAlive = $false
-    if (Test-Path $wdPidFile) {
-      $wid = 0
-      if ([int]::TryParse(("$(Get-Content $wdPidFile | Select-Object -First 1)").Trim(), [ref]$wid)) {
-        $c = Get-CimInstance Win32_Process -Filter "ProcessId=$wid" -ErrorAction SilentlyContinue
-        $wdAlive = [bool]($c -and $c.CommandLine -match 'watchdog\.ps1')
-      }
-    }
-    if ($wdAlive) {
-      Write-Host '[SKIP] watchdog 이미 실행 중 / already running'
-    } else {
-      $wd = Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -PassThru -ArgumentList (ConvertTo-ArgString @(
-          '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'watchdog.ps1'), '-ConfigPath', $cfg.ConfigPath))
-      Set-Content -Path $wdPidFile -Value $wd.Id -Encoding ascii
-      Write-Host "[OK] watchdog 시작 (PID $($wd.Id)) / started"
-    }
-  }
+  if (-not $NoWatchdog) { Start-NtisWatchdogOnce -Config $cfg }
   } finally {
     if ($held) { $mutex.ReleaseMutex() }
     $mutex.Dispose()

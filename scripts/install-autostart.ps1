@@ -1,29 +1,12 @@
-﻿# 부팅 시 Watchdog 자동 실행 작업 등록 (관리자 필요) / Register startup task NTIS-AI-Local
-Set-StrictMode -Version Latest
+# Wrapper (kept for old habits): the startup task is now a LOGON task made by deploy\windows\09-autostart.ps1.
+# No administrator needed. -WhatIf shows the definition without registering anything.
+param([string]$ConfigPath, [switch]$WhatIf)
 $ErrorActionPreference = 'Stop'
-
-$TaskName = 'NTIS-AI-Local'
-$Watchdog = Join-Path $PSScriptRoot 'watchdog.ps1'
-
-try {
-  $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-  if (-not $isAdmin) {
-    Write-Host '[FAIL] 관리자 권한이 필요합니다. 관리자 PowerShell에서 다시 실행하세요. / Administrator rights required; re-run elevated.' -ForegroundColor Red
-    exit 1
-  }
-  if (-not (Test-Path $Watchdog)) { throw "watchdog.ps1 없음 / missing: $Watchdog" }
-
-  $action = New-ScheduledTaskAction -Execute 'powershell.exe' `
-    -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$Watchdog`"" -WorkingDirectory (Split-Path -Parent $PSScriptRoot)
-  $trigger   = New-ScheduledTaskTrigger -AtStartup
-  $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType S4U -RunLevel Limited
-  $settings  = New-ScheduledTaskSettingsSet -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) `
-    -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
-
-  Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
-  Write-Host "[OK] 작업 '$TaskName' 등록 완료 (시스템 시작 시 Watchdog 실행) / registered"
-  exit 0
-} catch {
-  Write-Host "[FAIL] $($_.Exception.Message)" -ForegroundColor Red
-  exit 1
-}
+$target = Join-Path $PSScriptRoot '..\deploy\windows\09-autostart.ps1'
+Write-Host '[INFO] scripts\install-autostart.ps1 now calls deploy\windows\09-autostart.ps1 -Enable (logon task, no administrator).'
+Write-Host '[INFO] An OLD at-startup (S4U) task named NTIS-AI-Local, if you registered one earlier, should be removed with scripts\uninstall-autostart.ps1.'
+$a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $target)
+if ($ConfigPath) { $a += @('-ConfigPath', $ConfigPath) }
+if ($WhatIf) { $a += '-WhatIf' } else { $a += '-Enable' }
+& powershell.exe @a
+exit $LASTEXITCODE
