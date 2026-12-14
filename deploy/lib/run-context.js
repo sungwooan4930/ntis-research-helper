@@ -61,6 +61,7 @@ function loadRunContext(flags = {}, { needKeys = true } = {}) {
       configProfile: cfg.profile,
       llamaBuild: Number.isFinite(build) ? build : null,
       modelFile: path.win32.basename(cfg.modelPath),
+      loraFingerprint: loraFingerprint(raw.serviceLoras), // [] without service LoRAs; 08-update compares baselines by it
     },
   };
 }

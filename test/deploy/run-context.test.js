@@ -19,3 +19,24 @@ test('run-context: loraFingerprint is [] without LoRAs and a sorted sha256 list 
   assert.deepStrictEqual(loraFingerprint([b, a]), fp);
   assert.deepStrictEqual(loraFingerprint([path.join(d, 'nope.gguf')]), ['unreadable']);
 });
+
+test('run-context: loadRunContext meta carries loraFingerprint into the written result file (with and without LoRA)', () => {
+  const { loadRunContext, writeJsonAtomic } = require('../../deploy/lib/run-context');
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ntis-rc-'));
+  const lora = path.join(d, 'x.gguf');
+  fs.writeFileSync(lora, 'lora-bytes');
+  const base = { version: 1, dataDir: path.join(d, 'data'), profile: 'lab-rtx3060-12g', llamaServerPath: 'C:\\l.exe', modelPath: 'C:\\m\\model.gguf', servicePorts: { llama: 9931, gateway: 8081 } };
+  const write = (cfg, name) => {
+    const cp = path.join(d, name); fs.writeFileSync(cp, JSON.stringify(cfg));
+    const ctx = loadRunContext({ config: cp }, { needKeys: false });
+    const out = path.join(d, `out-${name}`);
+    writeJsonAtomic(out, { schemaVersion: 1, ...ctx.meta, checks: {} });
+    return JSON.parse(fs.readFileSync(out, 'utf8'));
+  };
+  assert.deepStrictEqual(write(base, 'none.json').loraFingerprint, []);
+  assert.deepStrictEqual(write({ ...base, serviceLoras: [] }, 'empty.json').loraFingerprint, []);
+  const w = write({ ...base, serviceLoras: [lora] }, 'with.json');
+  assert.strictEqual(w.loraFingerprint.length, 1);
+  assert.match(w.loraFingerprint[0], /^[0-9a-f]{64}$/);
+  assert.strictEqual(w.modelFile, 'model.gguf');
+});

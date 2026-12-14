@@ -382,12 +382,15 @@ if ($updated) {
     } catch { Write-Host "[WARN] could not copy the test result to reports: $($_.Exception.Message)" -ForegroundColor Yellow }
   }
   if ($rec.nodeModulesBackup -and (Test-Path -LiteralPath $rec.nodeModulesBackup)) {
-    try { Remove-Item -LiteralPath $rec.nodeModulesBackup -Recurse -Force } catch { Write-Host "[WARN] could not remove $($rec.nodeModulesBackup): $($_.Exception.Message)" -ForegroundColor Yellow }
+    try { Remove-Item -LiteralPath $rec.nodeModulesBackup -Recurse -Force }
+    catch { $leftover = "$($rec.nodeModulesBackup)"; $rec.nodeModulesLeftover = $leftover; Write-Host "[WARN] could not remove the old node_modules copy: $($_.Exception.Message)" -ForegroundColor Yellow }
+    if (Test-Path -LiteralPath $rec.nodeModulesBackup) { $rec.nodeModulesLeftover = $rec.nodeModulesBackup }
   }
   $rec.status = 'updated'; $rec.nodeModulesBackup = $null; $rec.finishedAt = (Get-Date).ToUniversalTime().ToString('o'); Save-Record
   Write-Host "[OK] updated: $curLabel -> $target"
   Write-Host ('[OK] local.json unchanged: sha256 {0}...; gateway .env and {1} secret file(s) unchanged' -f ($(if ($files['local.json'].sha256) { $files['local.json'].sha256.Substring(0, 12) } else { 'n/a (none)' })), $secretHashes.Count)
   Write-Host "[OK] rollback is available: deploy\windows\10-rollback.ps1 -To $ts"
+  if ($rec.Contains('nodeModulesLeftover') -and $rec.nodeModulesLeftover) { Write-Host "[WARN] leftover folder (the old node_modules, safe to delete by hand): $($rec.nodeModulesLeftover) - also recorded in $recordPath" -ForegroundColor Yellow }
   exit 0
 }
 

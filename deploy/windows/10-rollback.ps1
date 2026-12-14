@@ -142,7 +142,16 @@ try {
   # 3) node_modules
   $nm = Join-Path $Repo 'node_modules'
   $nmBak = if ($rec.nodeModulesBackup) { [string]$rec.nodeModulesBackup } else { $null }
-  if ($nmBak -and (Test-Path -LiteralPath $nmBak)) {
+  if ($nmBak -and (Test-Path -LiteralPath $nmBak) -and -not $rec.nodeModulesMoved) {
+    # the move into the parking folder did not finish: node_modules is SPLIT between the two folders. Nothing is deleted or merged
+    # by guesswork; npm ci rebuilds a correct tree and the parked remainder is left in place and recorded.
+    Write-Host "[WARN] node_modules is SPLIT: the earlier move to $nmBak did not complete (part of it is in each place). Rebuilding with npm ci; the parked remainder stays at $nmBak (delete it by hand when you like)." -ForegroundColor Yellow
+    Set-RecField 'nodeModulesLeftover' $nmBak
+    Write-Host '[..] npm ci'
+    $n = Invoke-NtisNpm -WorkDir $Repo -NpmArgs 'ci' -TimeoutSec $NpmTimeoutSec
+    if ($n.Code -ne 0) { Write-Host $n.Tail; throw "npm ci failed (exit $($n.Code)); node_modules is split between $nm and $nmBak, fix the network and run this script again" }
+    Write-Host '[OK] npm ci'
+  } elseif ($nmBak -and (Test-Path -LiteralPath $nmBak)) {
     if (Test-Path -LiteralPath $nm) { Remove-Item -LiteralPath $nm -Recurse -Force }
     Move-NtisDirectory -From $nmBak -To $nm
     Write-Host '[OK] previous node_modules put back (no download needed)'
