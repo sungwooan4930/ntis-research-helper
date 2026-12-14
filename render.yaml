@@ -20,43 +20,47 @@ services:
         sync: false
       - key: ADMIN_TOKEN
         sync: false
+      # Operator toggles (sync: false): set in the dashboard, never reset by a Blueprint sync. Unset GROQ_ENABLED /
+      # OPENROUTER_ENABLED fall back to 3006c0a's LLM_PROVIDERS list (lib/ai/config.js); privacy flags have no fallback.
+      - key: LLM_PROVIDERS
+        sync: false
       - key: NODE_ENV
-        value: production
+        value: "production"
       - key: AI_ENABLED
-        value: true
+        value: "true"
       - key: AI_FREE_ONLY
-        value: true
+        value: "true"
       - key: AI_DEFAULT_PRIVACY_MODE
-        value: local_only
+        value: "local_only"
       - key: LOCAL_ENABLED
-        value: false
+        sync: false
       - key: LOCAL_API_URL
-        value: https://ai-api.example.com
+        sync: false
       - key: GROQ_ENABLED
-        value: false
+        sync: false
       - key: GROQ_MODEL
-        value: qwen/qwen3.8-27b
+        value: "qwen/qwen3.8-27b"
       - key: GROQ_PRIVACY_VERIFIED
-        value: false
+        sync: false
       - key: OPENROUTER_ENABLED
-        value: false
+        sync: false
       - key: OPENROUTER_MODEL
-        value: nvidia/nemotron-3.5-super-vl:free
+        value: "nvidia/nemotron-3.5-super-vl:free"
       - key: OPENROUTER_PRIVACY_VERIFIED
-        value: false
+        sync: false
       - key: AI_PROVIDER_ORDER
-        value: local,groq,openrouter
+        value: "local,groq,openrouter"
       - key: AI_GLOBAL_CONCURRENCY
-        value: 8
+        value: "8"
       - key: AI_TOTAL_TIMEOUT_MS
-        value: 90000
+        value: "90000"
       - key: GEMINI_ENABLED
-        value: false
+        value: "false"
       - key: LOG_REQUEST_BODY
-        value: false
+        value: "false"
       - key: LOG_RESPONSE_BODY
-        value: false
+        value: "false"
       - key: RATE_LIMIT_AI_HEAVY
-        value: 3
+        value: "3"
       - key: RATE_LIMIT_KEYWORDS
-        value: 10
+        value: "10"

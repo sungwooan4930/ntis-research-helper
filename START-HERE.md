@@ -17,17 +17,21 @@
 
 ## 1. 내려받기
 
-PowerShell을 열고(시작 메뉴에서 "PowerShell" 검색), 설치할 폴더로 이동해 받습니다. 아래는 `C:\` 예시입니다.
+**반드시 최신 릴리스 태그를 받습니다.** 태그 없이 받으면 웹사이트용 기본 브랜치(`main`)가 내려오는데, 거기에는 이 문서의 `setup`과 `deploy` 폴더가 아직 없을 수 있습니다.
+
+**최신 태그 찾기:** 브라우저로 저장소 페이지(`https://github.com/sungwooan4930/ntis-research-helper`)를 열고 **Tags**(파일 목록 위의 브랜치 선택 버튼을 눌러 Tags 탭, 또는 주소 뒤에 `/tags`)를 봅니다. `v20261215.1`처럼 `v` + 날짜 8자리 + `.` + 번호 모양의 이름 중 **날짜가 가장 늦은 것(같은 날짜면 번호가 가장 큰 것)** 이 최신입니다. 연구실에서 알려 준 태그가 있으면 그것을 씁니다.
+
+PowerShell을 열고(시작 메뉴에서 "PowerShell" 검색), 설치할 폴더로 이동해 받습니다. 아래는 `C:\` 예시이고, `<최신 릴리스 태그>` 자리에 찾은 이름(예: `v20261215.1`)을 넣습니다(꺾쇠 `< >`는 빼고).
 
 ```powershell
 cd C:\
-git clone https://github.com/sungwooan4930/ntis-research-helper.git
+git clone --branch <최신 릴리스 태그> https://github.com/sungwooan4930/ntis-research-helper.git
 cd C:\ntis-research-helper
 ```
 
-성공하면 이렇게 보입니다: `Cloning into 'ntis-research-helper'...` 뒤에 `done.`이 나오고, `dir`에 `START-HERE.md`, `deploy` 폴더, 그리고 `setup`으로 시작하는 `.cmd` 파일이 보입니다.
+성공하면 이렇게 보입니다: `Cloning into 'ntis-research-helper'...` 뒤에 `done.`이 나오고(태그를 받았기 때문에 `You are in 'detached HEAD' state` 안내가 함께 나올 수 있습니다. 정상입니다), `dir`에 `START-HERE.md`, `deploy` 폴더, 그리고 `setup`으로 시작하는 `.cmd` 파일이 보입니다. `fatal: Remote branch ... not found`가 나오면 태그 이름을 잘못 쓴 것입니다. Tags 페이지의 이름을 그대로 다시 넣으세요.
 
-git이 없으면: GitHub 저장소 페이지의 Code, Download ZIP으로 받아 풀고 그 폴더로 `cd` 합니다. (나중에 업데이트하려면 git이 필요합니다. 6절)
+git이 없으면: 같은 Tags 페이지에서 최신 태그 옆의 **zip**을 눌러 받아 풀고 그 폴더로 `cd` 합니다(Code, Download ZIP은 `main`을 받으므로 쓰지 않습니다). (나중에 업데이트하려면 git이 필요합니다. 6절)
 
 이후 명령은 모두 이 폴더(`C:\ntis-research-helper`)에서 실행합니다.
 
@@ -126,6 +130,8 @@ Bundle: ...\reports\<타임스탬프>-bundle.zip
 
 각 단계가 실패하면 `[STOP] step XX: ...`가 나오고, **그대로 복사해 쓸 수 있는 재시작 명령**을 출력합니다. 화면에 나온 **첫 번째 명령(`powershell`로 시작하는 줄)을 그대로 복사해서** 실행하세요. 같은 뜻의 짧은 형태는 `.\setup.cmd -From 03`입니다(PowerShell은 현재 폴더의 명령을 `.\` 없이는 실행하지 않습니다). 끝난 단계는 자동으로 건너뜁니다. 원인을 고치고 그 명령을 실행하면 됩니다. 종료 코드 3이면 GPU 사용 중입니다(위 "GPU를 쓰는 프로그램을 모두 끄세요").
 
+**예외: 04(벤치마크)나 07(테스트)이 실패하면** setup은 그 단계를 실패로 기록한 채 **보고서와 번들까지 만든 뒤** `[STOP]`과 재시작 명령을 출력하고 오류 코드로 끝납니다(04가 실패하면 07은 건너뜁니다). 실패한 결과도 연구실 판단에 필요하니 그 번들을 3절대로 가져가세요.
+
 `03`이 "서비스 가능한 설정 없음"(tier NONE)으로 끝나는 것은 실패가 아닙니다. 04와 07은 건너뛰고 보고서는 만들어집니다. 그 보고서를 3절의 방법대로 연구실에 가져가세요.
 
 ## 3. 보고서 번들을 연구실로 가져오기
@@ -208,7 +214,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File deploy\windows\08-update.ps1
 | 코드 | 뜻 | 할 일 |
 |---:|---|---|
 | 0 | 업데이트 성공 | 4절의 `/health` 확인 |
-| 10 | 이미 최신 | 없음 |
+| 10 | 업데이트할 것이 없음: 이미 최신이거나, 아직 릴리스 태그가 하나도 없음(`[INFO] no release tags`) | 없음. 아무것도 바뀌지 않았습니다 |
 | 2 | Y/N에서 거부 | 아무것도 바뀌지 않았습니다 |
 | 3 | GPU 사용 중 또는 03-optimize 실행 중 | GPU 프로그램을 끄고(또는 최적화가 끝난 뒤) 다시 실행. 아무것도 바뀌지 않았습니다 |
 | 4 | 업데이트 실패, **자동 복구 성공** | 이전 버전으로 돌아와 있습니다. 화면의 실패 이유를 복사해 연구실에 전달 |
@@ -295,7 +301,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File deploy\windows\enable-tunnel
 
 | 증상 | 원인 | 명령 |
 |---|---|---|
-| `setup`/`05-start`가 종료 코드 3, `[YIELD]` | 다른 llama-server(개인 채팅 서버)나 GPU 프로그램이 VRAM 사용 중 | 그 프로그램을 끈 뒤 같은 명령 다시. setup이면 화면에 나온 `.\setup.cmd -From XX` |
+| `setup`/`05-start`가 종료 코드 3, `[YIELD] ... FOREIGN_LLAMA` | 다른 llama-server(개인 채팅 서버)가 실행 중 | 그 프로그램을 끈 뒤 같은 명령 다시. setup이면 화면에 나온 `.\setup.cmd -From XX` |
+| 종료 코드 3, `[YIELD] ... LOW_VRAM: free GPU memory N MiB < required M MiB` (watchdog이면 `watchdog.log`에 5분마다 같은 줄) | GPU 여유 메모리(N)가 서비스 시작 기준(M)보다 적음. 개인 PC 프로필의 기준 7000 MiB는 아직 이 PC에서 재 보지 않은 추정값입니다. 화면 관리자, 하드웨어 가속을 쓰는 브라우저, 채팅·영상 앱도 GPU 메모리를 씁니다 | 아래 "GPU 여유 메모리 기준 낮추기" |
+| `05-start`가 `llama-server /health N초 내 응답 없음` | 모델 적재가 대기 시간보다 오래 걸림(첫 적재, 느린 디스크) | `config\local.json`의 `"overrides"`에 `"llamaWaitSec": 540`(60~540초)을 넣고 다시 실행. 03 최적화를 끝냈다면 측정한 적재 시간의 2배(최소 180초)를 자동으로 씁니다 |
 | 응답에 한자가 섞임, 07 품질 점검 실패 | 한국어 LoRA가 적용되지 않음 | 위 "한국어 LoRA 준비" 후 `.\setup.cmd -From 02` |
 | setup이 중간에 멈춤(`[STOP] step XX`) | 그 단계 실패. 원인은 화면 위쪽 `[FAIL]` 줄 | 화면에 출력된 `.\setup.cmd -From XX` 그대로 실행 |
 | 업데이트가 되돌려짐(종료 코드 4) | 새 버전이 테스트에 실패해 자동 복구됨 | 서비스는 이전 버전. 실패 이유를 연구실에 전달 |
@@ -304,6 +312,27 @@ powershell -NoProfile -ExecutionPolicy Bypass -File deploy\windows\enable-tunnel
 | `05-start`가 "점검 모드" 메시지로 아무것도 안 함 | `06-stop`으로 중지해 둔 상태 | `powershell -NoProfile -ExecutionPolicy Bypass -File deploy\windows\06-stop.ps1 -Resume` |
 | `watchdog-gaveup.flag`가 생김 | watchdog이 5번 연속 복구 실패 후 멈춤 | 로그 확인 후 원인을 고치고 `05-start.ps1`이 성공하면 `logs\watchdog-gaveup.flag` 삭제 |
 | 디스크가 모자람 | 보고서·백업이 쌓임 | `%USERPROFILE%\NTISHelper\reports`, `backups`의 오래된 폴더를 손으로 삭제(최근 것은 남기세요) |
+
+### GPU 여유 메모리 기준 낮추기
+
+1) 먼저 GPU를 쓰는 프로그램(게임, 영상, 브라우저 등)을 닫고 같은 명령을 다시 실행합니다.
+
+2) 아무것도 켜 두지 않았는데도 `LOW_VRAM`이 계속되면, 지금 여유 메모리를 봅니다.
+
+```powershell
+nvidia-smi --query-gpu=memory.free --format=csv
+```
+
+3) 메모장으로 `config\local.json`을 엽니다(`notepad config\local.json`). `"overrides": {` 안에 `"minFreeVramMib"` 한 줄을 넣습니다. 값은 2)에서 본 숫자보다 **조금 낮게**(예: 6812가 보이면 6500) 합니다. 이미 다른 항목이 있으면 앞 줄 끝에 쉼표가 있어야 합니다. 예:
+
+```json
+  "overrides": {
+    "ctx": 16384,
+    "minFreeVramMib": 6500
+  }
+```
+
+저장한 뒤 같은 명령을 다시 실행합니다. 이 파일은 업데이트(6절)가 건드리지 않으므로 값이 유지됩니다. 너무 낮추면 모델 적재가 실패하거나 느려질 수 있습니다. 03 최적화가 시작할 때 본 여유 메모리와 기준은 보고서(`migration-report.md`의 "최적화 시작 시 GPU 여유 메모리")에 기록되니, 정한 값과 함께 연구실에 알려 주세요.
 
 그래도 해결되지 않으면 `.\setup.cmd -From report`로 보고서 번들을 새로 만들어 연구실 Claude에게 가져가세요.
 
