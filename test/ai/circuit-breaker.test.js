@@ -112,3 +112,16 @@ test('custom options and snapshot', () => {
   assert.strictEqual(snap.c.state, 'DISABLED');
   assert.strictEqual(snap.c.reason, 'x');
 });
+
+test('abandoned HALF_OPEN probe expires after openMs', () => {
+  const { cb, clock } = make();
+  for (let i = 0; i < 3; i++) cb.recordFailure('a');
+  clock.t += 60000;
+  assert.strictEqual(cb.canRequest('a'), true);
+  assert.strictEqual(cb.canRequest('a'), false);
+  clock.t += 59999;
+  assert.strictEqual(cb.canRequest('a'), false);
+  clock.t += 1;
+  assert.strictEqual(cb.canRequest('a'), true);
+  assert.strictEqual(cb.canRequest('a'), false);
+});
