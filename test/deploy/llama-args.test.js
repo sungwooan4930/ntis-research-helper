@@ -1,0 +1,124 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { buildLlamaArgs } = require('../../deploy/lib/llama-args');
+const { loadProfile, mergeProfile } = require('../../deploy/lib/config');
+const { main } = require('../../deploy/cli');
+const { KOREAN_LORA_SHA256 } = require('../../deploy/lib/lora-policy');
+
+const base = { modelPath: 'C:\\m.gguf', servicePorts: { llama: 9931, gateway: 8081 }, serviceLoras: [] };
+const KEY = 'D:\\data\\secrets\\llama-api-key.txt';
+const pairs = (a, flag) => a[a.indexOf(flag) + 1];
+
+test('llama-args: lab profile contains exact validated flags', () => {
+  const lora = 'C:\\LocalLLM\\models\\lora\\qwen4-35b-a3b-multilingual-fix.gguf';
+  const a = buildLlamaArgs(base, mergeProfile(base, loadProfile('lab-rtx3060-12g')), { apiKeyFile: KEY, loras: [lora] });
+  assert.strictEqual(pairs(a, '-m'), 'C:\\m.gguf');
+  assert.strictEqual(pairs(a, '--lora'), lora);
+  assert.strictEqual(pairs(a, '-a'), 'qwen4-35b-a3b,ntis-local-qwen4');
+  assert.strictEqual(pairs(a, '--host'), '127.0.0.1');
+  assert.strictEqual(pairs(a, '--port'), '9931');
+  assert.strictEqual(pairs(a, '-fa'), 'on');
+  assert.ok(a.includes('--jinja'));
+  assert.strictEqual(pairs(a, '--load-mode'), 'mmap');
+  assert.strictEqual(pairs(a, '--lazy-mode'), 'on');
+  assert.strictEqual(pairs(a, '-c'), '65536');
+  assert.strictEqual(pairs(a, '-ctk'), 'q8_0');
+  assert.strictEqual(pairs(a, '-ctv'), 'q8_0');
+  assert.strictEqual(pairs(a, '--moe-cache-mib'), '1024');
+  assert.strictEqual(pairs(a, '-ub'), '1024');
+  assert.strictEqual(pairs(a, '--api-key-file'), KEY);
+  assert.ok(!a.includes('-np'), 'lab parallel null: no -np');
+  assert.ok(!a.includes('--n-cpu-moe'));
+  assert.ok(!a.includes('--fit'));
+});
+
+test('llama-args: parallel integer emits -np', () => {
+  const a = buildLlamaArgs(base, mergeProfile(base, loadProfile('personal-rtx3070-8g')), { apiKeyFile: KEY });
+  assert.strictEqual(pairs(a, '-np'), '1');
+});
+
+test('llama-args: never 0.0.0.0 even if override tries', () => {
+  const p = mergeProfile(base, loadProfile('lab-rtx3060-12g'));
+  assert.throws(() => buildLlamaArgs(base, { ...p, extraArgs: ['--host', '0.0.0.0'] }, { apiKeyFile: KEY }), /extraArgs/);
+  assert.throws(() => buildLlamaArgs(base, { ...p, extraArgs: ['--host=0.0.0.0'] }, { apiKeyFile: KEY }), /extraArgs/);
+  const a = buildLlamaArgs({ ...base, host: '0.0.0.0' }, { ...p, host: '0.0.0.0' }, { apiKeyFile: KEY });
+  assert.ok(!a.includes('0.0.0.0'));
+  assert.strictEqual(pairs(a, '--host'), '127.0.0.1');
+});
+
+test('llama-args: nCpuMoe null omits flag, number emits it', () => {
+  const p = mergeProfile(base, loadProfile('personal-rtx3070-8g'));
+  assert.ok(!buildLlamaArgs(base, { ...p, nCpuMoe: null }, { apiKeyFile: KEY }).includes('--n-cpu-moe'));
+  assert.strictEqual(pairs(buildLlamaArgs(base, { ...p, nCpuMoe: 8 }, { apiKeyFile: KEY }), '--n-cpu-moe'), '8');
+});
+
+test('llama-args: no --lora when serviceLoras empty', () => {
+  const p = mergeProfile(base, loadProfile('lab-rtx3060-12g'));
+  assert.ok(!buildLlamaArgs(base, p, { apiKeyFile: KEY, loras: [] }).includes('--lora'));
+  assert.ok(!buildLlamaArgs(base, p, { apiKeyFile: KEY }).includes('--lora'));
+});
+
+test('llama-args: fit false emits --fit off', () => {
+  const p = mergeProfile(base, loadProfile('lab-rtx3060-12g'));
+  const a = buildLlamaArgs(base, { ...p, fit: false }, { apiKeyFile: KEY });
+  assert.strictEqual(pairs(a, '--fit'), 'off');
+});
+
+// ---- CLI ----
+function run(argv) {
+  const o = []; const e = [];
+  const code = main(argv, { out: (s) => o.push(s), err: (s) => e.push(s) });
+  return { code, out: o.join('\n'), err: e.join('\n') };
+}
+function cfg(extra = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ntis-la-'));
+  const p = path.join(dir, 'local.json');
+  fs.writeFileSync(p, JSON.stringify({
+    version: 1, dataDir: 'D:\\data', profile: 'lab-rtx3060-12g',
+    llamaServerPath: 'C:\\l.exe', modelPath: 'C:\\m.gguf', servicePorts: { llama: 9931, gateway: 8081 }, ...extra,
+  }));
+  return { p, dir };
+}
+
+test('cli llama-args: --json returns exe and args with apiKeyFile path', () => {
+  const r = run(['llama-args', '--json', '--config', cfg().p]);
+  assert.strictEqual(r.code, 0);
+  const j = JSON.parse(r.out);
+  assert.strictEqual(j.exe, 'C:\\l.exe');
+  assert.strictEqual(pairs(j.args, '--api-key-file'), 'D:\\data\\secrets\\llama-api-key.txt');
+  assert.ok(!j.args.includes('--lora'));
+});
+
+test('cli llama-args: --override merged and validated', () => {
+  const c = cfg().p;
+  const j = JSON.parse(run(['llama-args', '--json', '--config', c, '--override', '{"ctx":8192,"nCpuMoe":16,"parallel":2}']).out);
+  assert.strictEqual(pairs(j.args, '-c'), '8192');
+  assert.strictEqual(pairs(j.args, '--n-cpu-moe'), '16');
+  assert.strictEqual(pairs(j.args, '-np'), '2');
+  assert.notStrictEqual(run(['llama-args', '--config', c, '--override', '{"host":"0.0.0.0"}']).code, 0);
+  assert.strictEqual(run(['llama-args', '--config', c, '--override', 'nope']).code, 2);
+});
+
+test('cli llama-args: unlisted-hash LoRA exits 2 naming file only; missing file exits 2', () => {
+  const { p, dir } = cfg();
+  const lora = path.join(dir, 'bad.gguf');
+  fs.writeFileSync(lora, 'SECRET-CONTENT-123');
+  const c2 = cfg({ serviceLoras: [lora] }).p;
+  const r = run(['llama-args', '--json', '--config', c2]);
+  assert.strictEqual(r.code, 2);
+  assert.match(r.err, /bad\.gguf/);
+  assert.ok(!r.err.includes('SECRET-CONTENT'));
+  const c3 = cfg({ serviceLoras: [path.join(dir, 'gone.gguf')] }).p;
+  assert.strictEqual(run(['llama-args', '--config', c3]).code, 2);
+  assert.ok(p);
+});
+
+test('korean sha constant is 64 hex', () => {
+  assert.match(KOREAN_LORA_SHA256, /^[0-9a-f]{64}$/);
+  assert.ok(crypto);
+});

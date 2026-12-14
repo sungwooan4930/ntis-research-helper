@@ -88,6 +88,7 @@ const PROFILE_SCHEMA = {
 const ajv = new Ajv({ allErrors: true, useDefaults: true });
 const validateConfig = ajv.compile(CONFIG_SCHEMA);
 const validateProfile = ajv.compile(PROFILE_SCHEMA);
+const validateOverrides = ajv.compile((({ default: _d, ...rest }) => rest)(CONFIG_SCHEMA.properties.overrides));
 
 function errText(errors) {
   return (errors || []).map((e) => `${e.instancePath || '/'} ${e.message}`).join('; ');
@@ -150,6 +151,13 @@ function loadProfile(name) {
   return r.value;
 }
 
+// Validate an overrides object with the same schema as config.overrides; returns it (defaults applied) or throws.
+function checkOverrides(obj) {
+  const o = obj && typeof obj === 'object' && !Array.isArray(obj) ? { ...obj } : obj;
+  if (!validateOverrides(o)) throw new ConfigError('INVALID', `invalid overrides: ${errText(validateOverrides.errors)}`);
+  return o;
+}
+
 // Profile values with config.overrides applied on top. nCpuMoe is only present via overrides.
 function mergeProfile(config, profile) {
   return { ...profile, ...(config.overrides || {}) };
@@ -167,5 +175,5 @@ function resolveConfig(config, env = process.env) {
 
 module.exports = {
   CONFIG_VERSION, DEFAULT_CONFIG_PATH, REPO_ROOT, ConfigError,
-  loadLocalConfig, resolveDataDir, resolveSecretsDir, loadProfile, mergeProfile, resolveConfig,
+  loadLocalConfig, resolveDataDir, resolveSecretsDir, loadProfile, mergeProfile, resolveConfig, checkOverrides,
 };

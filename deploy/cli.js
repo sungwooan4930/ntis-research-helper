@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 'use strict';
-const { DEFAULT_CONFIG_PATH, ConfigError, loadLocalConfig, resolveConfig } = require('./lib/config');
+const path = require('node:path');
+const { DEFAULT_CONFIG_PATH, ConfigError, loadLocalConfig, resolveConfig, checkOverrides } = require('./lib/config');
+const { buildLlamaArgs } = require('./lib/llama-args');
+const { sha256File, checkServiceLoras } = require('./lib/lora-policy');
 
 // Command dispatcher: each command is (ctx) => exit code. ctx = { args, flags, configPath, out, err }.
 // Later tasks register more commands here (e.g. llama-args with --override '<json>').
@@ -8,6 +11,32 @@ const COMMANDS = {
   config(ctx) {
     const resolved = resolveConfig(loadLocalConfig(ctx.configPath));
     ctx.out(ctx.flags.json ? JSON.stringify(resolved, null, 2) : JSON.stringify(resolved));
+    return 0;
+  },
+  // llama-args [--json] [--override '<json>']: {exe, args}. Rejects non-allowlisted LoRAs (exit 2).
+  'llama-args'(ctx) {
+    const config = loadLocalConfig(ctx.configPath);
+    let extra = {};
+    if (ctx.flags.override !== undefined) {
+      try {
+        extra = JSON.parse(ctx.flags.override);
+      } catch (e) {
+        throw new ConfigError('USAGE', `--override is not valid JSON: ${e.message}`);
+      }
+      extra = checkOverrides(extra);
+    }
+    const merged = { ...config, overrides: { ...(config.overrides || {}), ...extra } };
+    const resolved = resolveConfig(merged);
+    const entries = (config.serviceLoras || []).map((p) => ({ path: p, sha256: sha256File(p) }));
+    const check = checkServiceLoras(entries, config);
+    if (!check.ok) {
+      for (const r of check.rejected) ctx.err(`LORA_REJECTED: ${r.path}: ${r.reason}`);
+      return 2;
+    }
+    const apiKeyFile = path.win32.join(resolved.secretsDir, 'llama-api-key.txt');
+    const args = buildLlamaArgs(resolved, resolved.effective, { apiKeyFile, loras: entries.map((e) => e.path) });
+    const result = { exe: resolved.llamaServerPath, args };
+    ctx.out(ctx.flags.json ? JSON.stringify(result, null, 2) : JSON.stringify(result));
     return 0;
   },
 };
