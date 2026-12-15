@@ -70,6 +70,7 @@
 | `RATE_LIMIT_AI_HEAVY` | `3` | | 평가·검토 분당 IP별. **운영 동작 변경:** `3006c0a`의 `RATE_LIMIT_LLM`(기본 10, 평가·검토·키워드 공통)을 대신한다(`RATE_LIMIT_LLM`은 더 읽지 않음). 같은 공인 IP 뒤의 사용자(학교·기관 NAT)는 **합쳐서** 분당 3건이다. 환경변수로 바꿀 수 있다: 부족하면 이 값을 올린다(예: `10`). `render.yaml`에 값이 고정되어 있으므로 Blueprint로 관리되는 서비스는 `render.yaml`을 고치고, 아니면 대시보드에서 바꾼다 |
 | `RATE_LIMIT_KEYWORDS` | `10` | | 키워드 분당 IP별 |
 | `RATE_LIMIT_SEARCH` | (코드 기본 30) | | 검색 분당 IP별. `render.yaml`에는 없음 |
+| `NTIS_ALLOWED_IPS` | (대시보드, 선택) | | NTIS에 등록한 서버 IP(쉼표 구분). 설정하면 서버 시작 로그(`[startup] outbound IP`)의 나가는 IP가 목록에 없을 때 경고한다. 비워 두면 IP만 남긴다. NTIS는 IP를 최대 30개, 단일 주소로만 받는다(범위 불가) |
 | `PORT` | Render가 지정 | | |
 
 주의: 운영자가 켜고 끄는 값(`LOCAL_ENABLED`, `LOCAL_API_URL`, `GROQ_ENABLED`, `GROQ_PRIVACY_VERIFIED`, `OPENROUTER_ENABLED`, `OPENROUTER_PRIVACY_VERIFIED`, `LLM_PROVIDERS`)은 `render.yaml`에서 `sync: false`다. 값은 대시보드에만 있고, Blueprint 동기화가 대시보드 값을 덮어쓰지 않는다. 나머지 값은 `render.yaml`에 문자열로 고정되어 있다(대시보드에서 바꿔도 Blueprint 동기화 때 되돌아감). 서비스가 Blueprint로 관리되는지는 대시보드에서 확인한다. 머지 전에 Blueprint 미리보기(대시보드 Blueprints 화면의 변경 내용)로 이 파일이 받아들여지는지 확인한다.

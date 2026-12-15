@@ -313,5 +313,6 @@ if (require.main === module) {
 
   createApp({ orchestrator }).listen(PORT, () => {
     console.log(`✅ 서버: http://localhost:${PORT}`);
+    require('./lib/outbound-ip').logOutboundIp(); // NTIS 허용 IP 확인용, 실패해도 서버는 계속 동작
   });
 }
