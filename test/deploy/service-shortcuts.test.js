@@ -15,18 +15,18 @@ const WRAPPERS = {
   'ntis-status.cmd': { script: 'deploy\\windows\\status.ps1', args: '' },
 };
 
-test('service wrappers: each .cmd calls an existing script with the right arguments, ASCII + CRLF', () => {
+test('service wrappers: each .cmd calls an existing script with the right arguments, ASCII', () => {
   for (const [file, { script, args }] of Object.entries(WRAPPERS)) {
     const raw = fs.readFileSync(path.join(root, file));
     assert.ok(raw.every((b) => b < 0x80), `${file} must be ASCII (cmd.exe code page)`);
     const t = raw.toString('ascii');
-    assert.ok(!/[^\r]\n/.test(t), `${file} must use CRLF`);
-    const line = t.split('\r\n').find((l) => l.startsWith('powershell '));
+    // line endings follow git's autocrlf (like setup.cmd); no goto/labels, so LF and CRLF both run in cmd.exe
+    const line = t.split(/\r?\n/).find((l) => l.startsWith('powershell '));
     assert.strictEqual(line, `powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0${script}"${args}`, file);
     assert.ok(fs.existsSync(path.join(root, script.replace(/\\/g, path.sep))), `${file}: ${script} exists`);
     // double-click keeps the window open; /nopause skips it and the exit code is passed through
     assert.match(t, /if \/i "%~1"=="\/nopause" set "NTIS_PAUSE="/);
-    assert.match(t, /if defined NTIS_PAUSE pause\r\nexit \/b %NTIS_CODE%/);
+    assert.match(t, /if defined NTIS_PAUSE pause\r?\nexit \/b %NTIS_CODE%/);
   }
 });
 
