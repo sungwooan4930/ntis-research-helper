@@ -10,17 +10,28 @@
   <meta property="og:url" content="https://ntis-research-helper.onrender.com/about.html" />
   <meta property="og:site_name" content="NTIS 과제 도우미" />
   <title>소개 · NTIS 과제 도우미</title>
-  <link rel="stylesheet" href="style.css" />
+  <meta name="theme-color" content="#ffffff" />
+  <link rel="stylesheet" href="/style.css?v=20261215" />
 </head>
 <body>
-  <header>
-    <h1>서비스 소개</h1>
-    <p class="subtitle"><a href="/" style="color:#fff;text-decoration:underline">홈으로</a></p>
+  <a class="skip-link" href="#main">본문으로 건너뛰기</a>
+  <header class="site-header">
+    <div class="site-header__inner">
+      <a class="brand" href="/">NTIS 과제 도우미</a>
+      <nav class="tabs" aria-label="기능">
+        <a class="tab" href="/">유사 과제 검색</a>
+        <a class="tab" href="/#evaluate">과제 평가</a>
+        <a class="tab" href="/#review">신청서 평가·수정</a>
+      </nav>
+      <a class="header-link" href="/guide-ntis-search.html">이용 안내</a>
+    </div>
   </header>
-  <main>
+  <main class="doc" id="main" tabindex="-1">
+    <a class="doc__back" href="/">← 홈으로</a>
+    <h1>서비스 소개</h1>
     <div class="guide">NTIS 과제 도우미는 연구자가 국가R&D 과제를 준비할 때 돕는 무료 도구입니다.</div>
     <section class="eval-section">
-      <h3>제공 기능</h3>
+      <h2>제공 기능</h2>
       <ul class="suggestion-list">
         <li><strong>유사 과제 검색</strong> — NTIS 데이터에서 관련 국가R&D 과제를 검색합니다.</li>
         <li><strong>과제 평가</strong> — AI가 연구과제 내용을 항목별로 평가하고 개선점을 제안합니다.</li>
@@ -28,16 +39,27 @@
       </ul>
     </section>
     <section class="eval-section">
-      <h3>면책 고지</h3>
+      <h2>면책 고지</h2>
       <p>AI가 생성한 평가·수정 결과는 <strong>참고용</strong>이며 정확성·완전성을 보증하지 않습니다. 실제 신청 전 반드시 직접 검토하시기 바랍니다. 과제 데이터의 출처는 NTIS이며, 본 서비스는 NTIS·AI 제공사와 무관한 독립 도구입니다.</p>
     </section>
     <section class="eval-section">
-      <h3>데이터·개인정보</h3>
+      <h2>데이터·개인정보</h2>
       <p>입력 내용은 기본적으로 운영자가 관리하는 AI 서버에서 처리되며, 이용자가 허용한 경우에만 외부 무료 AI로 처리됩니다. 키워드 추천은 외부 AI를 사용할 수 있고, 검색어는 NTIS로 전송되며, 모든 요청은 Render·Cloudflare를 경유합니다(완전한 오프라인 처리 아님). 자세한 내용은 <a href="/privacy.html">개인정보처리방침</a>을 참고하세요.</p>
     </section>
   </main>
-  <footer>
-    <p><a href="/">홈</a> · <a href="/about.html">소개</a> · <a href="/privacy.html">개인정보처리방침</a> · <a href="/guide-proposal.html">신청서 작성법</a> · <a href="/guide-ntis-search.html">NTIS 검색 활용법</a> · <a href="/guide-ai-review.html">AI 검토 활용법</a> · <a href="/faq.html">FAQ</a> · Powered by <a href="https://www.ntis.go.kr" target="_blank" rel="noopener">NTIS Open API</a></p>
+  <footer class="site-footer">
+    <div class="site-footer__inner">
+      <nav aria-label="안내 문서">
+        <a href="/">홈</a>
+        <a href="/about.html">소개</a>
+        <a href="/guide-ntis-search.html">NTIS 검색 활용법</a>
+        <a href="/guide-proposal.html">신청서 작성법</a>
+        <a href="/guide-ai-review.html">AI 검토 활용법</a>
+        <a href="/faq.html">FAQ</a>
+        <a href="/privacy.html">개인정보처리방침</a>
+      </nav>
+      <p>과제 정보 출처: <a href="https://www.ntis.go.kr" target="_blank" rel="noopener">NTIS Open API<span class="sr-only"> (새 창)</span></a> · AI 결과는 참고용이며 공식 평가가 아닙니다.</p>
+    </div>
   </footer>
 </body>
 </html>

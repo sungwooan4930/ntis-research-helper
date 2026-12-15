@@ -1,0 +1,156 @@
+'use strict';
+// UI 개발·검증 전용 로컬 서버 (운영 코드 아님, Render는 server.js만 실행).
+// 실제 server.js의 createApp 라우트(정적 파일, /api/upload 파싱, AI 라우트의 상태 코드·오류 문구)를 그대로 쓰고,
+// AI는 합성 응답을 내는 가짜 오케스트레이터로, /api/search는 합성 과제 목록으로 바꾼다.
+// 외부 호출 없음(NTIS·AI 키 불필요). 실제 미공개 과제나 신청서는 쓰지 않는다.
+//
+//   node scripts/ui-dev-server.js [--port 4310]
+//
+// 시나리오(검증용):
+//   검색어에 "없음" → 0건, "오류" → 503, "지연" → 6초 지연, 그 외 → 합성 47건(20건씩 페이지)
+//   평가·검토·키워드 입력에 "#오류" → 503(외부 AI 동의 안내 포함), "#지연" → 8초 지연, "#형식" → 502
+process.env.RATE_LIMIT_AI_HEAVY = process.env.RATE_LIMIT_AI_HEAVY || '1000';
+process.env.RATE_LIMIT_KEYWORDS = process.env.RATE_LIMIT_KEYWORDS || '1000';
+process.env.RATE_LIMIT_SEARCH = process.env.RATE_LIMIT_SEARCH || '1000';
+
+const path = require('node:path');
+const express = require('express');
+const { createApp } = require('../server');
+const { AIError } = require('../lib/ai/errors');
+
+const argPort = process.argv.indexOf('--port');
+const PORT = Number(argPort > -1 ? process.argv[argPort + 1] : process.env.UI_DEV_PORT) || 4310;
+const sleep = (ms, signal) => new Promise((resolve, reject) => {
+  const t = setTimeout(resolve, ms);
+  if (signal) signal.addEventListener('abort', () => { clearTimeout(t); reject(new AIError('CANCELLED', 'cancelled')); }, { once: true });
+});
+
+// ---------- 합성 과제 ----------
+const TOPICS = [
+  ['딥러닝 기반 단백질-리간드 결합 친화도 예측을 통한 신약 후보물질 발굴 플랫폼 개발', '과학기술정보통신부', '한국과학기술연구원'],
+  ['자연어처리 기반 의료 문서 자동 분류 및 임상 요약 시스템 개발', '보건복지부', '서울대학교병원'],
+  ['스마트팩토리 공정 센서 데이터의 실시간 이상탐지를 위한 경량 머신러닝 알고리즘 연구', '산업통상자원부', '한국전자통신연구원'],
+  ['초고해상도 위성영상 기반 도시 열섬 변화 탐지 및 기후 적응 의사결정 지원 기술', '환경부', '한국항공우주연구원'],
+  ['대규모 언어모델을 활용한 소스코드 자동 생성 및 보안 취약점 탐지 기술', '과학기술정보통신부', '한국과학기술원'],
+  ['차세대 전고체 이차전지용 황화물계 고체전해질 대면적 공정 기술 개발', '산업통상자원부', '한국에너지기술연구원'],
+  ['해양 미세플라스틱 분포 예측을 위한 수치모델과 현장 관측 자료 동화 기술', '해양수산부', '한국해양과학기술원'],
+  ['고령자 낙상 예방을 위한 웨어러블 보행 분석 및 개인 맞춤형 중재 프로그램 개발', '보건복지부', '연세대학교'],
+];
+const LONG_TITLE = '다중 모달 생체신호(EEG·fNIRS·ECG) 동시 계측 기반 인지부하 실시간 추정 및 적응형 인간-기계 협업 인터페이스를 위한 설명 가능한 인공지능 모델 개발과 실환경 검증 연구';
+const LONG_ID_TITLE = 'Transformer-XL_Bidirectional_CrossAttention_v3.2.1-rc_ForMultilingualScientificDocumentRetrieval 기반 학술 문헌 검색 고도화';
+const PEOPLE = ['김하늘', '이서준', '박지민', '최유진', '정도윤', '강민서', '조현우', '윤소희'];
+
+function makeProjects() {
+  const list = [];
+  for (let i = 0; i < 47; i++) {
+    const [title, ministry, org] = TOPICS[i % TOPICS.length];
+    const year = 2019 + (i % 7);
+    const pjtId = String(1711200000 + i * 37);
+    let pjtName = i < TOPICS.length ? title : `${title} (${Math.floor(i / TOPICS.length) + 1}차년도 후속)`;
+    if (i === 1) pjtName = LONG_TITLE;
+    if (i === 4) pjtName = LONG_ID_TITLE;
+    const p = {
+      pjtId,
+      pjtName,
+      piName: PEOPLE[i % PEOPLE.length],
+      orgName: org,
+      ministry,
+      period: `${year}-03-01 ~ ${year + 2}-12-31`,
+      govFund: String((180 + ((i * 97) % 900)) * 1000000),
+      abstract: `${title.replace(/ 개발$| 연구$| 기술$/, '')}을(를) 목표로 한다. 기존 방법의 한계인 데이터 부족과 일반화 성능 저하를 해결하기 위해 공개 데이터와 현장 데이터를 결합한 학습 체계를 구축하고, ${year + 2}년까지 실증 환경에서 성능을 검증한다. 연구 결과는 관련 기관과 공유하여 후속 연구와 산업 적용을 지원한다.`,
+      detailUrl: `https://www.ntis.go.kr/project/pjtInfo.do?pjtId=${pjtId}`,
+    };
+    if (i === 6) { p.piName = ''; p.govFund = ''; }       // 빠진 필드
+    if (i === 9) { p.abstract = ''; }                       // 요약 없음
+    if (i === 11) { p.detailUrl = ''; }                     // 상세 링크 없음
+    list.push(p);
+  }
+  return list;
+}
+const PROJECTS = makeProjects();
+
+// ---------- 합성 AI ----------
+const firstSentence = (t) => (String(t).replace(/\s+/g, ' ').trim().split(/(?<=[.다])\s/)[0] || '').slice(0, 80);
+
+function evaluation(text) {
+  const n = text.length;
+  const s = (base) => Math.max(1, Math.min(10, base + (n % 3) - 1));
+  return {
+    clarity: { score: s(7), comment: `연구 목적("${firstSentence(text)}")이 한 문장으로 드러나 있으나, 해결하려는 문제와 정량 목표의 연결이 약합니다. 최종 목표를 수치로 적어 주세요.` },
+    originality: { score: s(6), comment: '기존 접근과의 차이가 방법 수준에서만 설명되어 있습니다. 선행 연구 2~3건과 비교해 무엇이 새로운지 표로 정리하면 설득력이 높아집니다.' },
+    feasibility: { score: s(7), comment: '연차별 일정은 제시되어 있으나 데이터 확보 경로와 위험 대응 계획이 부족합니다. 데이터 제공 기관과 대체 시나리오를 명시하세요.' },
+    impact: { score: s(8), comment: '산업·학술 파급효과가 구체적입니다. 성과 지표(논문, 특허, 기술이전)를 연차별로 나누어 제시하면 평가자가 확인하기 쉽습니다.' },
+    totalScore: s(7),
+    summary: '목표와 기대효과는 명확한 편이나, 차별성 근거와 실행 위험 대응을 보강해야 합니다.',
+    suggestions: [
+      '최종 목표를 측정 가능한 지표(예: 정확도 90% 이상, 후보물질 5종)로 바꾸어 첫 문단에 두세요.',
+      '선행 연구 대비 차별점을 3줄 이내 비교표로 제시하세요.',
+      '데이터 확보 실패 시 대체 데이터셋과 일정 조정안을 위험 관리 항목에 추가하세요.',
+    ],
+  };
+}
+
+function review(text) {
+  const revised = String(text)
+    .replace(/개발한다\./g, '개발하고, 2년 차까지 공개 데이터셋에서 정확도 90% 이상을 달성한다.')
+    .replace(/높인다\./g, '높이며, 영상의학과 전문의 판독과 비교해 민감도·특이도를 검증한다.')
+    .replace(/연구비 ([^,.]+), 기간 ([^.]+)\./g, '총 연구비 $1(연차별 집행 계획 별첨), 연구 기간 $2.')
+    + '\n\n[추가] 개인정보 보호를 위해 모든 영상은 비식별화 후 기관 내 서버에서만 처리하며, 외부 반출하지 않는다.';
+  return {
+    strengths: ['연구 대상과 활용 분야가 분명합니다', '딥러닝 적용 범위가 구체적입니다', '연구 기간과 규모가 제시되어 있습니다'],
+    weaknesses: ['정량 목표가 없습니다', '검증 방법과 비교 기준이 빠져 있습니다', '데이터 확보와 개인정보 처리 계획이 없습니다'],
+    overallComment: '핵심 아이디어는 명확하지만 평가자가 성과를 판단할 정량 목표와 검증 계획이 부족합니다. 아래 수정 제안은 목표·검증·윤리 항목을 보강한 예시입니다.',
+    revisedContent: revised,
+  };
+}
+
+function keywords(text) {
+  const base = ['딥러닝', '의료영상', '병변 검출', 'CT', 'MRI', '진단 보조'];
+  if (/신약|단백질|리간드/.test(text)) return ['신약 개발', '결합 친화도', '강화학습', '분자 최적화', '후보물질'];
+  return base;
+}
+
+const mockOrchestrator = {
+  async run({ task, text, allowCloud, signal }) {
+    const t = String(text || '');
+    // 실제 오케스트레이터와 같은 입력 한도(lib/ai/tasks.js) → 서버가 413으로 매핑
+    const LIMITS = { evaluation: 15000, review: 20000, keywords: 3000 };
+    const n = [...t].length;
+    if (n > LIMITS[task]) throw new AIError('INPUT_TOO_LONG', `입력은 최대 ${LIMITS[task].toLocaleString('en-US')}자까지 분석할 수 있습니다. (현재 ${n.toLocaleString('en-US')}자)`, { limit: LIMITS[task] });
+    if (t.includes('#지연')) await sleep(8000, signal); else await sleep(task === 'keywords' ? 500 : 1400, signal);
+    if (t.includes('#오류')) {
+      const err = new AIError('ALL_FAILED', 'mock: local off');
+      if (!allowCloud) err.cloudConsentAvailable = true;
+      throw err;
+    }
+    if (t.includes('#형식')) throw new AIError('INVALID_OUTPUT', 'mock: invalid');
+    const result = task === 'evaluation' ? evaluation(t) : task === 'review' ? review(t) : { keywords: keywords(t) };
+    return { result, meta: { provider: 'local', model: 'mock', fallback: false, warnings: [] } };
+  },
+  status() { return { providers: { local: { enabled: true } } }; },
+};
+
+// ---------- 앱 ----------
+const app = express();
+// 개발용: 수정한 정적 파일이 바로 보이도록 캐시하지 않는다
+app.use((req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
+app.get('/api/search', async (req, res) => {
+  const q = String(req.query.query || '').trim();
+  if (!q) return res.status(400).json({ error: '검색어를 입력해주세요.' });
+  await new Promise((r) => setTimeout(r, q.includes('지연') ? 6000 : 450));
+  if (q.includes('오류')) return res.status(503).json({ error: 'NTIS 서버에 연결할 수 없습니다. 잠시 후 다시 시도해주세요.' });
+  if (q.includes('없음')) return res.json({ total: 0, projects: [], startPosition: 1, displayCount: 20 });
+  let start = parseInt(req.query.start, 10);
+  if (!Number.isInteger(start) || start < 1) start = 1;
+  let list = PROJECTS;
+  if (req.query.sort === 'latest') list = [...PROJECTS].sort((a, b) => b.period.localeCompare(a.period));
+  return res.json({ total: list.length, projects: list.slice(start - 1, start - 1 + 20), startPosition: start, displayCount: 20 });
+});
+app.use(createApp({ orchestrator: mockOrchestrator }));
+
+if (require.main === module) {
+  process.chdir(path.join(__dirname, '..')); // express.static('public') is cwd-relative
+  app.listen(PORT, '127.0.0.1', () => console.log(`UI dev server (mock data): http://127.0.0.1:${PORT}`));
+}
+
+module.exports = { app, PROJECTS, evaluation, review, keywords };

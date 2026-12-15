@@ -11,24 +11,35 @@
   <meta property="og:site_name" content="NTIS 과제 도우미" />
   <meta name="twitter:card" content="summary" />
   <title>NTIS 유사과제 검색 활용법 · NTIS 과제 도우미</title>
-  <link rel="stylesheet" href="style.css" />
+  <meta name="theme-color" content="#ffffff" />
+  <link rel="stylesheet" href="/style.css?v=20261215" />
   <script type="application/ld+json">
   {"@context":"https://schema.org","@type":"Article","headline":"NTIS 유사과제 검색 활용법","description":"NTIS에서 유사 국가R&D 과제를 찾고, 중복성·차별성을 점검하는 검색 전략 가이드.","datePublished":"2026-06-17","inLanguage":"ko","publisher":{"@type":"Organization","name":"NTIS 과제 도우미"}}
   </script>
 </head>
 <body>
-  <header>
-    <h1>NTIS 유사과제 검색 활용법</h1>
-    <p class="subtitle"><a href="/" style="color:#fff;text-decoration:underline">홈으로</a></p>
+  <a class="skip-link" href="#main">본문으로 건너뛰기</a>
+  <header class="site-header">
+    <div class="site-header__inner">
+      <a class="brand" href="/">NTIS 과제 도우미</a>
+      <nav class="tabs" aria-label="기능">
+        <a class="tab" href="/">유사 과제 검색</a>
+        <a class="tab" href="/#evaluate">과제 평가</a>
+        <a class="tab" href="/#review">신청서 평가·수정</a>
+      </nav>
+      <a class="header-link" href="/guide-ntis-search.html">이용 안내</a>
+    </div>
   </header>
-  <main>
+  <main class="doc" id="main" tabindex="-1">
+    <a class="doc__back" href="/">← 홈으로</a>
+    <h1>NTIS 유사과제 검색 활용법</h1>
     <section class="eval-section">
-      <h3>왜 유사과제를 찾아야 하나</h3>
+      <h2>왜 유사과제를 찾아야 하나</h2>
       <p>국가R&D 과제를 신청할 때 유사·중복 과제 여부는 심사위원이 가장 먼저 확인하는 항목 중 하나입니다. 이미 정부 예산이 투입된 연구와 목적·방법·결과물이 크게 겹친다면 선정 가능성이 낮아질 수 있습니다. 유사과제를 미리 파악하면 중복 투자를 피할 수 있을 뿐 아니라, "선행 연구와 어떻게 다른가"라는 차별성 근거를 신청서 안에 구체적으로 서술할 수 있습니다. 또한 같은 분야에서 이미 수행된 연구의 결과와 한계를 선행 연구로 제시하면 연구의 필요성과 독창성을 훨씬 설득력 있게 뒷받침할 수 있습니다.</p>
     </section>
 
     <section class="eval-section">
-      <h3>효과적인 키워드 전략</h3>
+      <h2>효과적인 키워드 전략</h2>
       <ul class="suggestion-list">
         <li><strong>핵심 기술어와 응용분야를 조합하세요.</strong> 예를 들어 "딥러닝"만 입력하면 결과가 너무 광범위합니다. "딥러닝 + 의료영상 + 진단"처럼 기술·소재·적용 분야를 함께 쓰면 관련도 높은 과제만 추립니다.</li>
         <li><strong>너무 좁은 검색은 피하세요.</strong> 고유명사나 내부 용어에 지나치게 의존하면 실질적으로 유사한 과제를 놓칠 수 있습니다. 먼저 넓게 검색해 전체 지형을 파악한 뒤 단계적으로 범위를 좁히세요.</li>
@@ -38,7 +49,7 @@
     </section>
 
     <section class="eval-section">
-      <h3>검색 결과 해석법</h3>
+      <h2>검색 결과 해석법</h2>
       <ul class="suggestion-list">
         <li><strong>수행기관:</strong> 같은 대학·기업이 이미 유사 연구를 수행했다면, 차별점을 명확히 하거나 협력 가능성을 검토할 수 있습니다.</li>
         <li><strong>주관부처·전문기관:</strong> 어느 부처 예산으로 지원됐는지 확인하면 경쟁 공고의 정책 우선순위를 파악하는 데 도움이 됩니다.</li>
@@ -49,7 +60,7 @@
     </section>
 
     <section class="eval-section">
-      <h3>본 도구로 검색하기</h3>
+      <h2>본 도구로 검색하기</h2>
       <p>홈 화면의 <strong>유사과제 검색</strong> 탭에서 연구 키워드를 입력하면 NTIS Open API를 통해 국가R&D 과제 목록을 바로 조회할 수 있습니다. 검색 결과는 과제명·수행기관·연구비·기간을 한눈에 비교할 수 있도록 정리됩니다.</p>
       <ul class="suggestion-list">
         <li><strong>분야 지정:</strong> 연구분야(예: 생명과학, 정보통신, 기계) 필터를 설정하면 무관한 분야의 과제가 걸러져 탐색 효율이 높아집니다.</li>
@@ -60,12 +71,23 @@
     </section>
 
     <section class="eval-section">
-      <h3>바로 사용해보기</h3>
+      <h2>바로 사용해보기</h2>
       <p><a href="/">NTIS 과제 도우미</a>에서 유사과제 검색·AI 과제평가·신청서 검토를 무료로 이용할 수 있습니다.</p>
     </section>
   </main>
-  <footer>
-    <p><a href="/">홈</a> · <a href="/about.html">소개</a> · <a href="/privacy.html">개인정보처리방침</a> · <a href="/guide-proposal.html">신청서 작성법</a> · <a href="/guide-ntis-search.html">NTIS 검색 활용법</a> · <a href="/guide-ai-review.html">AI 검토 활용법</a> · <a href="/faq.html">FAQ</a> · Powered by <a href="https://www.ntis.go.kr" target="_blank" rel="noopener">NTIS Open API</a></p>
+  <footer class="site-footer">
+    <div class="site-footer__inner">
+      <nav aria-label="안내 문서">
+        <a href="/">홈</a>
+        <a href="/about.html">소개</a>
+        <a href="/guide-ntis-search.html">NTIS 검색 활용법</a>
+        <a href="/guide-proposal.html">신청서 작성법</a>
+        <a href="/guide-ai-review.html">AI 검토 활용법</a>
+        <a href="/faq.html">FAQ</a>
+        <a href="/privacy.html">개인정보처리방침</a>
+      </nav>
+      <p>과제 정보 출처: <a href="https://www.ntis.go.kr" target="_blank" rel="noopener">NTIS Open API<span class="sr-only"> (새 창)</span></a> · AI 결과는 참고용이며 공식 평가가 아닙니다.</p>
+    </div>
   </footer>
 </body>
 </html>
