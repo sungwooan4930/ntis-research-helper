@@ -9,6 +9,8 @@
 // 시나리오(검증용):
 //   검색어에 "없음" → 0건, "오류" → 503, "지연" → 6초 지연, 그 외 → 합성 47건(20건씩 페이지)
 //   평가·검토·키워드 입력에 "#오류" → 503(외부 AI 동의 안내 포함), "#지연" → 8초 지연, "#형식" → 502
+//   공모 공고: 합성 데이터(IRIS 요청 없음). MOCK_ANN=empty|error|slow|stale 로 상태 전환
+//     (slow = 3초 지연, stale = 9시간 전 갱신 + stale)
 process.env.RATE_LIMIT_AI_HEAVY = process.env.RATE_LIMIT_AI_HEAVY || '1000';
 process.env.RATE_LIMIT_KEYWORDS = process.env.RATE_LIMIT_KEYWORDS || '1000';
 process.env.RATE_LIMIT_SEARCH = process.env.RATE_LIMIT_SEARCH || '1000';
@@ -17,6 +19,7 @@ const path = require('node:path');
 const express = require('express');
 const { createApp } = require('../server');
 const { AIError } = require('../lib/ai/errors');
+const iris = require('../lib/iris');
 
 const argPort = process.argv.indexOf('--port');
 const PORT = Number(argPort > -1 ? process.argv[argPort + 1] : process.env.UI_DEV_PORT) || 4310;
@@ -146,7 +149,50 @@ app.get('/api/search', async (req, res) => {
   if (req.query.sort === 'latest') list = [...PROJECTS].sort((a, b) => b.period.localeCompare(a.period));
   return res.json({ total: list.length, projects: list.slice(start - 1, start - 1 + 20), startPosition: start, displayCount: 20 });
 });
-app.use(createApp({ orchestrator: mockOrchestrator }));
+// ---------- 합성 공모 공고 ----------
+function addDays(dateStr, n) {
+  const d = new Date(dateStr + 'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+const ANN_OPEN = [
+  ['900001', '2027년도 차세대 반도체 소자·공정 원천기술개발사업 신규과제 공모', '과학기술정보통신부', '한국연구재단', '자유공모', -10, 0],
+  ['900002', '2027년 바이오헬스 데이터 기반 정밀의료 실증 연구개발 신규지원 대상과제 공고', '보건복지부', '한국보건산업진흥원', '지정공모', -8, 2],
+  ['900003', '탄소중립 산업핵심기술개발사업', '산업통상자원부', '한국산업기술기획평가원', '자유공모', -5, 12],
+  ['900004', '2027년도 농업과학기술 연구개발사업 신규과제 (스마트팜 생육모델 고도화 및 현장 실증, 시설원예 환경제어 알고리즘 공개 검증 포함) 공모', '농촌진흥청', '', '지정공모,품목지정공모', -3, 21],
+  ['900005', '해양수산 기후변화 대응 기술개발사업 신규과제 공모', '해양수산부', '해양수산과학기술진흥원', '자유공모', null, null],
+  ['900006', 'AI-Native SW·HW co-design (NPU/PIM) R&D 신규과제', '과학기술정보통신부', '정보통신기획평가원', '자유공모', -2, 30],
+  ['900007', '<script>alert(1)</script> 이스케이프 확인용 공고', '과학기술정보통신부', '한국연구재단', '자유공모', -1, 45],
+];
+const ANN_PRE = [
+  ['900101', '[2027년 제1차] 국가신약개발사업 신규지원 대상과제 공고', '과학기술정보통신부', '국가신약개발재단', '자유공모', 18, 30],
+  ['900102', '2027년도 집단연구사업(미래연구센터) 후속 신규과제 공모', '과학기술정보통신부', '한국연구재단', '자유공모', 2, 20],
+  ['900103', '2027년 AX실증밸리조성(R&D) 사업 신규지원대상 과제 통합 공고', '과학기술정보통신부', '정보통신산업진흥원', '자유공모', 7, 27],
+  ['900104', '지역혁신 선도연구센터 신규과제 공모', '교육부', '한국연구재단', '자유공모', null, null],
+];
+const byDate = (k) => (a, b) => (!a[k] && !b[k] ? 0 : !a[k] ? 1 : !b[k] ? -1 : a[k].localeCompare(b[k])); // 실제 응답과 같은 정렬
+function mockAnnouncements() {
+  const mode = process.env.MOCK_ANN || '';
+  const now = Date.now();
+  const today = iris.todayKst(now);
+  const mk = (prg) => ([id, title, ministry, agency, type, s, e]) => ({
+    id, title, ministry, agency, type, postedAt: addDays(today, -12),
+    startDate: s === null ? null : addDays(today, s), endDate: e === null ? null : addDays(today, e),
+    url: iris.detailUrl(id, prg),
+  });
+  const base = { source: 'IRIS', sourceUrl: iris.SOURCE_URL };
+  return {
+    async get() {
+      if (mode === 'slow') await new Promise((r) => setTimeout(r, 3000));
+      if (mode === 'error') return { updatedAt: null, stale: true, error: true, ...base, open: [], upcoming: [] };
+      if (mode === 'empty') return { updatedAt: new Date(now - 20 * 60e3).toISOString(), stale: false, error: false, ...base, open: [], upcoming: [] };
+      const at = mode === 'stale' ? now - 9 * 3600e3 : now - 40 * 60e3;
+      return { updatedAt: new Date(at).toISOString(), stale: mode === 'stale', error: false, ...base, open: ANN_OPEN.map(mk('ancmIng')).sort(byDate('endDate')), upcoming: ANN_PRE.map(mk('ancmPre')).sort(byDate('startDate')) };
+    },
+  };
+}
+
+app.use(createApp({ orchestrator: mockOrchestrator, announcements: mockAnnouncements() }));
 
 if (require.main === module) {
   process.chdir(path.join(__dirname, '..')); // express.static('public') is cwd-relative

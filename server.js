@@ -8,6 +8,7 @@ const mammoth = require('mammoth');
 const path = require('path');
 const ntis = require('./lib/ntis');
 const rateLimit = require('./lib/ratelimit');
+const iris = require('./lib/iris');
 
 // 파일 업로드 설정 (메모리 저장, 최대 10MB)
 const upload = multer({
@@ -125,13 +126,14 @@ function safeEqual(a, b) {
   return crypto.timingSafeEqual(ha, hb);
 }
 
-function createApp({ orchestrator, adminToken = process.env.ADMIN_TOKEN } = {}) {
+function createApp({ orchestrator, adminToken = process.env.ADMIN_TOKEN, announcements = iris.createAnnouncements() } = {}) {
   const app = express();
   app.set('trust proxy', 1); // Render 등 프록시 뒤에서 실제 클라이언트 IP 인식
 
   const aiHeavyLimiter = rateLimit({ windowMs: 60000, max: Number(process.env.RATE_LIMIT_AI_HEAVY) || 3, message: '요청이 많습니다. 잠시 후 다시 시도해주세요.' });
   const keywordLimiter = rateLimit({ windowMs: 60000, max: Number(process.env.RATE_LIMIT_KEYWORDS) || 10, message: '요청이 많습니다. 잠시 후 다시 시도해주세요.' });
   const searchLimiter = rateLimit({ windowMs: 60000, max: Number(process.env.RATE_LIMIT_SEARCH) || 30, message: '검색 요청이 많습니다. 잠시 후 다시 시도해주세요.' });
+  const announcementsLimiter = rateLimit({ windowMs: 60000, max: Number(process.env.RATE_LIMIT_ANNOUNCEMENTS) || 60, message: '요청이 많습니다. 잠시 후 다시 시도해주세요.' });
 
   // 미들웨어 설정
   app.use(express.json({ limit: '10mb' }));
@@ -177,6 +179,18 @@ function createApp({ orchestrator, adminToken = process.env.ADMIN_TOKEN } = {}) 
     const m = /^Bearer (.+)$/.exec(req.get('authorization') || '');
     if (!m || !safeEqual(m[1], adminToken)) return res.status(401).json({ error: '인증이 필요합니다.' });
     return res.json(orchestrator.status());
+  });
+
+  // 홈: IRIS 공모 공고 (서버가 주기적으로 읽어 메모리에 보관, 방문자는 IRIS에 직접 요청하지 않음)
+  app.get('/api/announcements', announcementsLimiter, async (req, res) => {
+    let payload;
+    try {
+      payload = await announcements.get();
+    } catch (e) {
+      payload = { updatedAt: null, stale: true, error: true, source: 'IRIS', sourceUrl: iris.SOURCE_URL, open: [], upcoming: [] };
+    }
+    res.set('Cache-Control', 'public, max-age=300');
+    res.json(payload);
   });
 
   // 기능 1: NTIS 유사 과제 검색
