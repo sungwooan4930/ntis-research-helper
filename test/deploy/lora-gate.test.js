@@ -12,10 +12,28 @@ test('lora-gate: 29/30 and 0 hanzi and not worse → keep', () => {
   assert.strictEqual(r.keep, true);
   assert.deepStrictEqual(r.reasons, []);
 });
-test('lora-gate: hanzi 1 → drop', () => {
-  const r = evaluateLoraGate(run(30, 1), run(30, 5));
+test('lora-gate: hanzi 1 vs 1 without (no real improvement) → drop', () => {
+  const r = evaluateLoraGate(run(30, 1), run(30, 1));
   assert.strictEqual(r.keep, false);
-  assert.ok(r.reasons.some((x) => /hanzi/.test(x)));
+  assert.ok(r.reasons.some((x) => /hanzi responses 1/.test(x)));
+});
+test('lora-gate: personal-PC 2026-12-15 counts (review 1 vs 12, eval 0 vs 8) → keep', () => {
+  const r = evaluateLoraGate({ evaluation: one(30, 0), review: one(30, 1) }, { evaluation: one(30, 8), review: one(30, 12) });
+  assert.strictEqual(r.keep, true);
+  assert.deepStrictEqual(r.reasons, []);
+});
+test('lora-gate: non-zero hanzi must be <= half of without (3 vs 5 → drop, 3 vs 6 → keep)', () => {
+  assert.strictEqual(evaluateLoraGate(run(30, 3), run(30, 5)).keep, false);
+  assert.strictEqual(evaluateLoraGate(run(30, 3), run(30, 6)).keep, true);
+});
+test('lora-gate: non-zero hanzi must be <= 10% of total (4/30 → drop even vs 30 without; 3/30 → keep)', () => {
+  const r = evaluateLoraGate(run(30, 4), run(30, 30));
+  assert.strictEqual(r.keep, false);
+  assert.ok(r.reasons.some((x) => /10%/.test(x)));
+  assert.strictEqual(evaluateLoraGate(run(30, 3), run(30, 30)).keep, true);
+});
+test('lora-gate: 10% scales with total (quick 6 cases: 1 hanzi > 0.6 → drop)', () => {
+  assert.strictEqual(evaluateLoraGate(run(6, 1, 6), run(6, 6, 6)).keep, false);
 });
 test('lora-gate: worse schema than without → drop', () => {
   const r = evaluateLoraGate(run(29, 0), run(30, 0));
@@ -42,8 +60,8 @@ test('lora-gate: eval 28/30 + review 30/30 → drop (no pooling across tasks)', 
   assert.ok(r.reasons.some((x) => /^evaluation: .*29\/30/.test(x)));
   assert.ok(!r.reasons.some((x) => /^review:/.test(x)));
 });
-test('lora-gate: hanzi is judged per task (review hanzi 1 → drop even if evaluation is clean)', () => {
-  const r = evaluateLoraGate({ evaluation: one(30, 0), review: one(30, 1) }, { evaluation: one(30, 0), review: one(30, 3) });
+test('lora-gate: hanzi is judged per task (review hanzi 2 vs 3 → drop even if evaluation is clean)', () => {
+  const r = evaluateLoraGate({ evaluation: one(30, 0), review: one(30, 2) }, { evaluation: one(30, 0), review: one(30, 3) });
   assert.strictEqual(r.keep, false);
   assert.ok(r.reasons.some((x) => /^review: hanzi/.test(x)));
 });

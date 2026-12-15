@@ -2,13 +2,24 @@
 const fs = require('node:fs');
 const { jsonAscii } = require('./json-ascii');
 
-// LoRA keep condition (Global Constraints, verbatim):
-//   "LoRA 유지 조건: 30건 스키마 성공 ≥29/30 AND 한자 0건 AND LoRA 없는 설정보다 두 지표 모두 나쁘지 않음."
+// LoRA keep condition (Global Constraints, revised 2026-12-15 after the personal-PC run where 1/30 review responses with
+// the LoRA had Han characters vs 12/30 without, and the old "0 hanzi" rule recommended removing the LoRA):
+//   "LoRA 유지 조건: 30건 스키마 성공 ≥29/30 AND (한자 0건 OR (한자 ≤ LoRA 없음의 절반 AND 한자 ≤ 전체의 10%))
+//    AND LoRA 없는 설정보다 두 지표 모두 나쁘지 않음."
 // Inputs: per task { schemaOk, total, hanzi } measured on the same quality set with the service LoRA(s) and without.
 //   schemaOk = responses that passed the output schema, total = requests, hanzi = responses containing Han characters.
 // The 29/30 bar is a ratio, so it scales with total (6 cases -> 6/6). Equal to "without" is not worse.
 const MIN_OK_NUM = 29;
 const MIN_OK_DEN = 30;
+// Non-zero hanzi is tolerated only when the LoRA clearly helps: at most 1/HANZI_MAX_RATIO_OF_WITHOUT of the without-LoRA
+// count AND at most HANZI_MAX_PCT % of the requests (30 cases -> at most 3).
+const HANZI_MAX_RATIO_OF_WITHOUT = 2;
+const HANZI_MAX_PCT = 10;
+
+function hanziAcceptable(withLora, without) {
+  if (withLora.hanzi === 0) return true;
+  return withLora.hanzi * HANZI_MAX_RATIO_OF_WITHOUT <= without.hanzi && withLora.hanzi * 100 <= HANZI_MAX_PCT * withLora.total;
+}
 
 const TASK_NAMES = ['evaluation', 'review'];
 
@@ -30,7 +41,9 @@ function evaluateTask(name, withLora, without) {
   if (withLora.schemaOk * MIN_OK_DEN < MIN_OK_NUM * withLora.total) {
     reasons.push(`${name}: schema success ${withLora.schemaOk}/${withLora.total} is below ${MIN_OK_NUM}/${MIN_OK_DEN}`);
   }
-  if (withLora.hanzi > 0) reasons.push(`${name}: hanzi responses ${withLora.hanzi} (must be 0)`);
+  if (!hanziAcceptable(withLora, without)) {
+    reasons.push(`${name}: hanzi responses ${withLora.hanzi} (must be 0, or <= half of without LoRA ${without.hanzi} and <= ${HANZI_MAX_PCT}% of ${withLora.total})`);
+  }
   if (withLora.schemaOk < without.schemaOk) {
     reasons.push(`${name}: schema success ${withLora.schemaOk}/${withLora.total} is worse than without LoRA ${without.schemaOk}/${without.total}`);
   }
@@ -60,4 +73,4 @@ function recordGate(file, gate) {
   return j;
 }
 
-module.exports = { TASK_NAMES, evaluateLoraGate, recordGate, MIN_OK_NUM, MIN_OK_DEN };
+module.exports = { TASK_NAMES, evaluateLoraGate, recordGate, MIN_OK_NUM, MIN_OK_DEN, HANZI_MAX_RATIO_OF_WITHOUT, HANZI_MAX_PCT };

@@ -571,7 +571,7 @@ async function runQ1(srv, idxs) {
   };
 }
 
-// 29/30 비율(LoRA 게이트와 같은 기준): 스키마 성공 >= 29/30 AND 한자 0건 (평가·검토 각각)
+// 29/30 비율: 스키마 성공 >= 29/30 AND 한자 0건 (평가·검토 각각). LoRA 없는 기준선이 없는 절대 점검이라 LoRA 게이트(deploy/lib/lora-gate.js)보다 엄격하다.
 const qualityPass = (sum) => ['evaluation', 'review'].every((t) => sum[t].requests > 0 && sum[t].success * 30 >= 29 * sum[t].requests && sum[t].hanzi === 0);
 const quickIdx = () => [0, 5, 10, 15, 20, 25].filter((i) => i < fixtures.length); // 분야(6개)마다 1건
 
