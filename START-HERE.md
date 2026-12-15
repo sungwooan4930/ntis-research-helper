@@ -151,6 +151,26 @@ explorer "$env:USERPROFILE\NTISHelper\reports"
 
 ## 4. 서비스 시작과 중지
 
+### 가장 간단한 방법: 더블클릭
+
+저장소 폴더(`C:\ntis-research-helper`)의 파일 세 개를 더블클릭하면 됩니다. 창은 끝나면 "계속하려면 아무 키나 누르십시오"에서 멈추므로 결과를 읽고 닫으세요.
+
+| 파일 | 하는 일 | 언제 |
+| --- | --- | --- |
+| `ntis-on.cmd` | 서비스 켜기 (끄기로 멈춘 상태도 풀고 켬, 1~3분) | 다른 작업을 마쳤을 때, 자리를 비울 때 |
+| `ntis-off.cmd` | 서비스 끄기 (감시 프로그램도 다시 켜지 않음) | 게임, 영상, 개인 AI 채팅, 브라우저 탭 여러 개 등 무거운 작업 전에 |
+| `ntis-status.cmd` | 켜짐/꺼짐 확인 (아무것도 바꾸지 않음) | 궁금할 때 |
+
+바탕화면 바로가기가 편하면 한 번만 실행하세요(묻고 나서 바탕화면에 "NTIS AI 켜기/끄기/상태" 바로가기 3개만 만듭니다. 지우려면 바로가기를 삭제하면 됩니다):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File deploy\windows\make-shortcuts.ps1
+```
+
+서비스가 켜져 있으면 RAM 약 11GB와 GPU 메모리 약 7GB를 차지하고, 켜진 뒤에는 다른 프로그램에 GPU를 양보하지 않습니다. 무거운 작업 전에는 꺼 두세요. 꺼져 있는 동안 사이트의 과제 검색은 그대로 되고, AI 평가·검토는 "운영자 AI 서버가 꺼져 있습니다" 안내가 나옵니다(외부 무료 AI 허용에 체크하면 외부 AI로 처리).
+
+### 명령으로 하는 방법
+
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File deploy\windows\05-start.ps1
 ```
