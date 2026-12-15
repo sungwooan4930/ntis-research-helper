@@ -223,3 +223,23 @@ test('createAnnouncements: 여러 페이지를 pageIndex로 따라간다(maxPage
   assert.strictEqual(calls.filter((u) => u.includes('ancmIng&pageIndex')).length, 3);
   assert.strictEqual(p.open.length, 6);
 });
+
+test('createAnnouncements: 콜드 대기 시간이 지나도 갱신이 진행 중이면 pending, 실패면 pending 아님', async () => {
+  let release;
+  const f = fakeIris({ ing: () => new Promise((r) => { release = () => r(fx('list-ing.html')); }) });
+  const a = iris.createAnnouncements({ fetchText: f.fetchText, now: () => T0, delayMs: 0, coldWaitMs: 30, log: () => {} });
+  const p1 = await a.get();
+  assert.strictEqual(p1.error, true);
+  assert.strictEqual(p1.pending, true);
+  release();
+  for (let i = 0; i < 20; i++) await tick();
+  const p2 = await a.get();
+  assert.strictEqual(p2.error, false);
+  assert.strictEqual(p2.open.length, 2);
+
+  const g = fakeIris({ ing: () => { throw new Error('boom'); } });
+  const b = iris.createAnnouncements({ fetchText: g.fetchText, now: () => T0, delayMs: 0, log: () => {} });
+  const p3 = await b.get();
+  assert.strictEqual(p3.error, true);
+  assert.strictEqual(p3.pending, false);
+});

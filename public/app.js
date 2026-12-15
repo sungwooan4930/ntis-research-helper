@@ -925,13 +925,20 @@ $annTrack.addEventListener('wheel', (e) => {
   $annTrack.addEventListener('click', (e) => { if (moved) { e.preventDefault(); moved = false; } }, true);
 })();
 
-async function loadAnnouncements() {
+// 서버가 잠에서 깬 직후에는 첫 갱신이 끝나지 않아 pending이 온다 → 로딩 카드를 유지하고 4초 간격으로 최대 6번 다시 묻는다
+async function loadAnnouncements(attempt = 0) {
+  let data = null;
   try {
-    const { ok, data } = await requestJSON('/api/announcements');
-    ann.data = ok && data && Array.isArray(data.open) ? data : { error: true, open: [], upcoming: [] };
+    const r = await requestJSON('/api/announcements');
+    data = r.ok && r.data && Array.isArray(r.data.open) ? r.data : null;
   } catch (e) {
-    ann.data = { error: true, open: [], upcoming: [] };
+    data = null;
   }
+  if (data && data.pending && attempt < 6) {
+    setTimeout(() => loadAnnouncements(attempt + 1), 4000);
+    return;
+  }
+  ann.data = data || { error: true, open: [], upcoming: [] };
   renderAnn();
 }
 loadAnnouncements();
