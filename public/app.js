@@ -477,7 +477,7 @@ $('reviewExample').addEventListener('click', () => { const ta = $('reviewContent
 // ===== AI 요청 공통 =====
 function aiErrorHtml(data, status, retryAct) {
   const consent = data && data.code === 'LOCAL_OFF_CLOUD_CONSENT';
-  const title = consent ? '운영자 AI 서버가 지금 꺼져 있습니다'
+  const title = consent ? '운영자 AI 서버가 지금 응답하지 않습니다'
     : status === 429 ? '요청이 많아 잠시 기다려야 합니다'
       : status === 413 ? '입력이 너무 깁니다'
         : status === 504 ? '응답 시간이 초과되었습니다'
@@ -741,11 +741,19 @@ $('reviewResult').addEventListener('click', (e) => {
   $('reviewResult').querySelectorAll('.compare__views button').forEach((b) => b.setAttribute('aria-pressed', b === v ? 'true' : 'false'));
 });
 
-// 노드 테스트용 (브라우저에서는 무시)
 // ===== 홈: 공모 공고 띠 (GET /api/announcements, 데이터는 IRIS 공개 목록) =====
 const REDUCED_MOTION = window.matchMedia('(prefers-reduced-motion: reduce)');
-const MOTION = !REDUCED_MOTION.matches && 'IntersectionObserver' in window;
+let MOTION = !REDUCED_MOTION.matches && 'IntersectionObserver' in window;
 if (MOTION) document.documentElement.classList.add('js-motion');
+// 보는 도중 "동작 줄이기"를 켜면 남은 등장 효과와 숫자 세기를 바로 멈추고 모두 최종 상태로 보여 준다
+REDUCED_MOTION.addEventListener('change', (e) => {
+  if (!e.matches || !MOTION) return;
+  MOTION = false;
+  if (revealIO) revealIO.disconnect();
+  document.querySelectorAll('.reveal').forEach((el) => el.classList.add('is-in'));
+  document.querySelectorAll('[data-count]').forEach((el) => { el.textContent = 'D-' + el.dataset.count; });
+  document.documentElement.classList.remove('js-motion');
+});
 
 let revealIO = null;
 function observeReveal(els) {
@@ -769,6 +777,7 @@ function countUp(el) {
   const t0 = performance.now();
   const step = (t) => {
     const p = Math.min(1, (t - t0) / dur);
+    if (!MOTION) { el.textContent = 'D-' + to; return; }
     el.textContent = 'D-' + Math.round(to * (1 - Math.pow(1 - p, 3)));
     if (p < 1) requestAnimationFrame(step);
   };
@@ -799,11 +808,11 @@ function annCard(x, kind, today, i) {
     }
   } else {
     when = x.startDate
-      ? `<span class="ann-card__big ann-card__big--sm">${Ann.annMd(x.startDate)} 시작</span>`
+      ? `<span class="ann-card__big ann-card__big--sm">${escapeHtml(Ann.annMd(x.startDate))} 시작</span>`
       : '<span class="ann-card__big ann-card__big--sm">일정 미정</span>';
   }
   const dates = range
-    ? `<span>접수 ${range}</span>`
+    ? `<span>접수 ${escapeHtml(range)}</span>`
     : `<span>${x.postedAt ? '공고 ' + escapeHtml(Ann.annMd(x.postedAt)) : '접수기간은 원문 확인'}</span>`;
   return `<li class="ann-card reveal" style="--i:${Math.min(i, 6)}">
     <a class="ann-card__link" href="${escapeHtml(url)}" target="_blank" rel="noopener">
@@ -943,4 +952,5 @@ async function loadAnnouncements(attempt = 0) {
 }
 loadAnnouncements();
 
+// 노드 테스트용 (브라우저에서는 무시)
 if (typeof module !== 'undefined' && module.exports) module.exports = { escapeHtml, fmtFund, fmtPeriod, safeNtisUrl };

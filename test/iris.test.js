@@ -306,3 +306,56 @@ test('defaultFetchText: IRIS 밖으로 리다이렉트되면 거부한다', asyn
     global.fetch = orig;
   }
 });
+
+// ---------- 후속: 응답 크기 상한, 갱신 전체 시간 상한 ----------
+
+test('defaultFetchText: 응답이 2MB를 넘으면 IRIS_TOO_LARGE로 거부한다', async () => {
+  const orig = global.fetch;
+  global.fetch = async (url) => {
+    const r = new Response('x'.repeat(2 * 1024 * 1024 + 10), { status: 200 });
+    Object.defineProperty(r, 'url', { value: url });
+    return r;
+  };
+  try {
+    await assert.rejects(iris.defaultFetchText('https://www.iris.go.kr/contents/a'), (e) => e.code === 'IRIS_TOO_LARGE');
+  } finally {
+    global.fetch = orig;
+  }
+});
+
+test('defaultFetchText: 2MB 이하 응답은 그대로 읽는다', async () => {
+  const orig = global.fetch;
+  global.fetch = async (url) => {
+    const r = new Response('<p>한글 본문</p>', { status: 200 });
+    Object.defineProperty(r, 'url', { value: url });
+    return r;
+  };
+  try {
+    assert.strictEqual(await iris.defaultFetchText('https://www.iris.go.kr/contents/a'), '<p>한글 본문</p>');
+  } finally {
+    global.fetch = orig;
+  }
+});
+
+test('createAnnouncements: 갱신이 전체 시간 상한을 넘으면 실패로 처리하고 멈춘 갱신의 결과는 버린다', async () => {
+  let release;
+  let hang = true;
+  const f = fakeIris({ ing: () => (hang ? new Promise((r) => { release = () => r(fx('list-ing.html')); }) : fx('list-ing.html')) });
+  let t = T0;
+  const logs = [];
+  const a = iris.createAnnouncements({ fetchText: f.fetchText, now: () => t, delayMs: 0, coldWaitMs: 200, refreshDeadlineMs: 30, log: (m) => logs.push(m) });
+  const p1 = await a.get();
+  assert.strictEqual(p1.error, true);
+  assert.strictEqual(p1.pending, false); // 상한을 넘겨 실패로 끝났으므로 더 기다리라고 하지 않는다
+  assert.ok(logs.some((m) => String(m).includes('IRIS_DEADLINE')));
+  // 멈춰 있던 요청이 늦게 끝나도 캐시를 덮어쓰지 않는다
+  release();
+  for (let i = 0; i < 20; i++) await tick();
+  assert.strictEqual((await a.get()).error, true);
+  // 백오프가 지나면 새로 갱신한다
+  hang = false;
+  t = T0 + 16 * 60e3;
+  await a.get();
+  for (let i = 0; i < 20; i++) await tick();
+  assert.strictEqual((await a.get()).error, false);
+});

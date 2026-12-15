@@ -106,6 +106,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File deploy\windows\09-autostart.
 
 - 업데이트: `deploy\windows\08-update.ps1`(`-CheckOnly`로 확인만). 검증 태그(`v<날짜>.<n>`)만 받고, 실패하면 자동 롤백한다. 종료 코드 0 성공, 10 이미 최신, 2 거부, 3 GPU 사용 중, 4 실패 후 복구 성공, 5 복구도 실패, 1 기타 오류.
 - 롤백: `deploy\windows\10-rollback.ps1`(`-To <백업 폴더>`, `-Auto`).
+- 자동 시험에서 Y/N을 건너뛰는 방법(`NTIS_TEST_MODE=1` + `-AllowDownload`, 둘 다 있어야 함)은 [리허설 기록](benchmarks/2026-12-14-lab-setup-rehearsal.md)의 "시험 전용 자동 응답"에 있다. 실제 운영에서는 쓰지 않는다.
 - 백업(`<데이터 폴더>\backups\<타임스탬프>\`)에는 `.env`와 `local.json`의 복사본이 들어 있으므로 비공개로 둔다. 오래된 백업은 손으로 지워도 된다(자동 삭제 없음).
 - 보고서: `deploy\windows\make-report.ps1`(setup 끝에서 자동 실행). `reports\<타임스탬프>-bundle.zip`은 비밀을 지운 json·md뿐이다. 연구실로 가져가면 코드 개선, 태그, 개인 PC의 `08-update`로 이어진다.
 - 외부 연결(Cloudflare 터널): [CLOUDFLARE.md](CLOUDFLARE.md)의 "개인 PC에서 연결"과 `deploy\windows\enable-tunnel.ps1`. 게이트 조건을 모두 만족하고 사용자가 승인한 뒤에만 진행한다.
@@ -202,8 +203,10 @@ Render 쪽 집계는 Render 로그 검색에서 `"fallback":true`, `"errorCode":
 - **증상**: 검색이 502를 반환하고(`NTIS 검색 처리 중 오류가 발생했습니다.`), Render 서버 로그에 "접근 허용 IP가 아닙니다"가 보인다.
 - **원인**: NTIS Open API는 등록된 IP에서 온 요청만 받는다. 허용 목록은 **단일 IP만** 받고 CIDR은 안 된다. Render 무료 플랜의 outbound IP는 고정되지 않는다. 이 서비스의 outbound 범위는 `74.220.48.0/24`와 `74.220.56.0/24`이고 그 안의 어느 주소든 쓸 수 있으며 바뀔 수 있다. 사용자는 현재 IP `74.220.48.29`를 신청했다.
 - **확인**: 브라우저에서 `https://ntis-research-helper.onrender.com/api/whoami`를 연다. `{"outboundIp":"..."}`가 지금 Render가 외부로 나가는 IP이다. 이 엔드포인트는 서버가 `api.ipify.org`를 호출해 얻은 값을 그대로 돌려주는 진단용이며, 유지한다. (슬립에서 깨어난 직후와 이후의 IP가 다른지도 이 값으로 비교한다.)
-- **조치**: 그 IP가 NTIS에 등록된 IP와 다르면 NTIS OpenAPI 신청 화면에서 새 IP를 다시 등록(신청)한다. 승인까지 검색이 막힐 수 있다.
-- **한계와 대안**: 고정 outbound IP(전용 IP)는 Render 유료 Pro 플랜에서만 제공되어 범위에서 제외했다. Cloudflare Tunnel이 연결되면 NTIS 호출을 개인 PC로 우회하는 방법을 검토할 수 있다([CLOUDFLARE.md](CLOUDFLARE.md) 끝, 미구현).
+- **조기 발견**: 서버는 시작할 때마다 Render 로그에 `[startup] outbound IP: <주소>`를 남긴다. Render 환경변수 `NTIS_ALLOWED_IPS`(쉼표 구분, 예: `74.220.48.29`)를 넣어 두면, 목록에 없는 IP로 시작할 때 경고 줄이 함께 남는다.
+- **조치**: 그 IP가 NTIS에 등록된 IP와 다르면 NTIS OpenAPI → 정보변경 신청 화면에서 새 IP를 추가해 신청한다. 신청하면 다시 승인을 받아야 하고, 승인까지 검색이 막힐 수 있다.
+- **범위 전체 등록은 불가 (2026-12-15 확인)**: NTIS 서버IP정보 입력란은 **최대 30개**, 숫자와 점만 받는다. 위 두 범위(512개)를 다 넣을 수 없으므로, 지금 쓰는 IP 하나를 등록하고 로그로 지켜보는 방식을 택했다. 등록 목록의 `74.220.48.024`·`74.220.56.024`는 범위가 아니라 단일 주소로 해석되며 쓰이지 않는다. 다음 정보변경 때 함께 지워도 된다.
+- **한계와 대안**: 고정 outbound IP(전용 IP)는 Render 유료 Pro 플랜에서만 제공되어 범위에서 제외했다. NTIS가 승인한 고정 IP `165.132.82.131`은 연구실 PC의 주소라, 그 PC를 중계로 쓰려면 연구실 승인이 필요하다. 개인 PC는 집 인터넷(유동 IP)이라 NTIS 중계용으로 맞지 않는다.
 - 검색이 502가 아니라 503/504면 IP 문제가 아니라 NTIS 서버 장애나 지연이다(`NTIS 서버에 연결할 수 없습니다` / `시간 초과`).
 
 ## 7. 자주 묻는 점검

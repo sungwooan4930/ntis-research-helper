@@ -91,6 +91,21 @@ setup의 `Read-Host`는 표준 입력으로 보낸 줄을 받습니다(`"..." | 
 | `08-update.ps1 -CheckOnly` | 종료 코드 1. `no release tags (vYYYYMMDD.n) found ... Nothing to update.` 로컬 원본 저장소에 태그가 없어서 나오는 정상 경로이며, START-HERE 6절의 "그 밖의 오류, 아무것도 바뀌지 않음"에 해당합니다. 태그가 올라오면 10(최신) 또는 업데이트 가능 경로로 바뀝니다. |
 | `enable-tunnel` | 실행하지 않음 |
 
+> **이후 바뀐 점 (2026-12-15):** 위 `08-update.ps1 -CheckOnly`의 "종료 코드 1"은 리허설 당시 기록입니다. 지금은 릴리스 태그가 없을 때도 **종료 코드 10**(업데이트할 것 없음, 아무것도 바뀌지 않음)을 돌려줍니다. 현재 의미는 [START-HERE.md](../../START-HERE.md) 6절 표를 따릅니다.
+
+### 시험 전용 자동 응답 (`NTIS_TEST_MODE`)
+
+`08-update`, `09-autostart`, `10-rollback`은 바꾸기 전에 Y/N을 묻습니다. 자동 시험에서 이 질문을 건너뛰려면 **두 가지를 함께** 줘야 합니다. 하나만 주면 아무것도 바꾸지 않고 거부합니다.
+
+```powershell
+$env:NTIS_TEST_MODE = '1'
+.\deploy\windows\08-update.ps1 -AllowDownload
+Remove-Item Env:NTIS_TEST_MODE
+```
+
+- 시험용입니다. 실제 개인 PC에서는 쓰지 말고 Y/N에 직접 답합니다.
+- 끝나면 위처럼 환경변수를 지웁니다. 같은 창에 남아 있으면 이후 `-AllowDownload`도 자동으로 진행됩니다.
+
 ## 8. 발견한 문제와 수정
 
 | # | 내용 | 수정 | 커밋 |

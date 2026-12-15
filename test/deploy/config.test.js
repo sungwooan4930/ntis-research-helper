@@ -129,16 +129,17 @@ test('config: overrides.minFreeVramMib is accepted and wins over the profile; in
 });
 
 // M5: 05-start llama /health wait.
-test('config: decideLlamaWaitSec = override > max(180, 2 x measured load) > 300, capped at 540', () => {
+test('config: decideLlamaWaitSec = override > max(180, 2 x measured load) > 300, capped at 480 (worst case 60 mutex + 480 + 30 Gateway stays under the 600 s deadline)', () => {
   const { decideLlamaWaitSec } = require('../../deploy/lib/config');
   assert.deepStrictEqual(decideLlamaWaitSec({}), { sec: 300, source: 'default' });
   assert.deepStrictEqual(decideLlamaWaitSec({ measuredLoadMs: 30000 }), { sec: 180, source: 'measured', measuredLoadMs: 30000 });
   assert.deepStrictEqual(decideLlamaWaitSec({ measuredLoadMs: 150500 }), { sec: 301, source: 'measured', measuredLoadMs: 150500 });
-  assert.strictEqual(decideLlamaWaitSec({ measuredLoadMs: 400000 }).sec, 540);
+  assert.strictEqual(decideLlamaWaitSec({ measuredLoadMs: 400000 }).sec, 480);
+  assert.strictEqual(decideLlamaWaitSec({ overrideSec: 540 }).sec, 480);
   assert.deepStrictEqual(decideLlamaWaitSec({ overrideSec: 420, measuredLoadMs: 30000 }), { sec: 420, source: 'override' });
   const c = loadLocalConfig(tmpConfig(base({ overrides: { llamaWaitSec: 400 } })));
   assert.strictEqual(c.overrides.llamaWaitSec, 400);
-  for (const bad of [30, 600, 'x']) {
+  for (const bad of [30, 500, 600, 'x']) {
     assert.throws(() => loadLocalConfig(tmpConfig(base({ overrides: { llamaWaitSec: bad } }))), (e) => e.code === 'INVALID', String(bad));
   }
 });
@@ -155,8 +156,8 @@ test('cli: llama-wait uses the newest recommended-config.json of the same model 
     assert.strictEqual(run().source, 'default');
     put('20261215-020000', { modelFile: 'model-00001-of-00002.gguf', loadMs: 120000 });
     assert.deepStrictEqual(run(), { sec: 240, source: 'measured', measuredLoadMs: 120000, from: '20261215-020000' });
-    const cfg2 = tmpConfig(base({ dataDir: dir, overrides: { llamaWaitSec: 500 } }));
+    const cfg2 = tmpConfig(base({ dataDir: dir, overrides: { llamaWaitSec: 450 } }));
     const o = []; main(['llama-wait', '--config', cfg2], { out: (s) => o.push(s), err: () => {} });
-    assert.deepStrictEqual(JSON.parse(o[0]), { sec: 500, source: 'override' });
+    assert.deepStrictEqual(JSON.parse(o[0]), { sec: 450, source: 'override' });
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

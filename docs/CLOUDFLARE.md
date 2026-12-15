@@ -140,4 +140,4 @@ curl -s -X POST https://ai-api.example.com/v1/tasks \
 
 ## 대안 메모: NTIS 호출을 개인 PC로 우회
 
-Tunnel 연결이 끝나면, NTIS Open API의 허용 IP 문제([OPERATIONS.md](OPERATIONS.md) 6절)를 해결하는 대안으로 NTIS 호출 자체를 개인 PC(공인 IP가 고정이거나 등록 가능한 경우에 한함. 가정용 회선은 보통 유동 IP)로 보내는 방법을 검토할 수 있다. 구현되어 있지 않다.
+Tunnel 연결이 끝나면, NTIS Open API의 허용 IP 문제([OPERATIONS.md](OPERATIONS.md) 6절)를 해결하는 대안으로 NTIS 호출 자체를 개인 PC(공인 IP가 고정이거나 등록 가능한 경우에 한함. 가정용 회선은 보통 유동 IP)로 보내는 방법을 검토할 수 있다. 구현되어 있지 않다. **2026-12-15 결론:** 이 개인 PC는 집 인터넷(유동 IP)이라 이 대안은 쓰지 않는다. 현재 Render IP를 등록해 두고 서버 시작 로그로 지켜본다(OPERATIONS.md 6절).

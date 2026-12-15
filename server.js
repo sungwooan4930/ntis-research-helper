@@ -92,8 +92,8 @@ const DUMMY_PROJECTS = [
 const UNAVAILABLE_MSG = '현재 AI 분석 서버를 이용할 수 없습니다. NTIS 유사과제 검색은 계속 이용할 수 있습니다.';
 // 화면 체크박스 문구(public/index.html)와 글자 그대로 같아야 한다.
 const CLOUD_CONSENT_LABEL = '운영자 AI 서버가 응답하지 않을 때 외부 무료 AI(Groq 등)로 처리하는 것을 허용합니다.';
-// I3: 로컬(운영자 AI 서버)이 꺼져 있고, 동의하면 처리 가능한 개인정보 검증 외부 무료 AI가 켜져 있을 때.
-const CLOUD_CONSENT_MSG = `현재 운영자 AI 서버가 꺼져 있습니다. 입력란 아래의 '${CLOUD_CONSENT_LABEL}'에 체크하면 외부 무료 AI로 처리됩니다. 체크하지 않으면 NTIS 유사과제 검색만 이용할 수 있습니다.`;
+// I3: 로컬(운영자 AI 서버)이 꺼져 있거나 바빠서 처리하지 못했고, 동의하면 처리 가능한 개인정보 검증 외부 무료 AI가 켜져 있을 때.
+const CLOUD_CONSENT_MSG = `현재 운영자 AI 서버가 응답하지 않습니다(꺼져 있거나 요청이 몰린 상태). 입력란 아래의 '${CLOUD_CONSENT_LABEL}'에 체크하면 외부 무료 AI로 처리됩니다. 체크하지 않으면 NTIS 유사과제 검색만 이용할 수 있습니다.`;
 
 function sendAIError(res, err, { invalidMessage }) {
   const code = err && err.code;

@@ -284,7 +284,9 @@ $script:Deferred = $null
 for ($i = $fromIdx; $i -lt $Steps.Count; $i++) {
   $name = $Steps[$i]
   $rec = Get-StepRec $name
-  if (-not $From -and $rec -and ($Done -contains [string]$rec.status)) {
+  # N1: once an earlier step ran again in this invocation (e.g. a plain re-run after a failed 04/07), the old report is out of
+  # date, so the report step is rebuilt instead of being skipped as already done.
+  if (-not $From -and $rec -and ($Done -contains [string]$rec.status) -and -not ($name -eq 'report' -and $ran -gt 0)) {
     Write-Host ("[SKIP] step {0}: already {1} (use -From {0} to run it again)" -f $name, $rec.status)
     continue
   }

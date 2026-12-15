@@ -85,3 +85,11 @@ test('doc paths: START-HERE tells the user to copy the first printed powershell 
   assert.ok(t.includes('첫 번째 명령(`powershell`로 시작하는 줄)'));
   assert.ok(/-From 02`?는 먼저 00/.test(t) && t.includes('03(최적화, 최대 120분)'));
 });
+
+// N1: a plain re-run (no -From) that re-runs a failed 04/07 must rebuild the report, not skip it as "already done".
+test('setup.ps1: the report step is never skipped as already done when an earlier step ran in this invocation', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', '..', 'deploy', 'windows', 'setup.ps1'), 'utf8');
+  const skip = src.split(/\r?\n/).find((l) => l.includes('$Done -contains [string]$rec.status'));
+  assert.ok(skip, 'skip condition not found');
+  assert.match(skip, /\$name -eq 'report' -and \$ran -gt 0/);
+});

@@ -53,8 +53,8 @@ const CONFIG_SCHEMA = {
         // PC-specific value (a tracked profile edit would be discarded by 08-update as a modified tracked file).
         minFreeVramMib: { type: 'integer', minimum: 0 },
         // seconds 05-start waits for llama /health; absent = derived from the measured load time (see decideLlamaWaitSec).
-        // At most 540: callers run 05-start under a 600 s deadline.
-        llamaWaitSec: { type: 'integer', minimum: 60, maximum: 540 },
+        // At most 480: callers run 05-start under a 600 s deadline (worst case: 60 s mutex + this + 30 s Gateway + checks).
+        llamaWaitSec: { type: 'integer', minimum: 60, maximum: 480 },
       },
     },
     secretsDir: { type: 'string', minLength: 1 },
@@ -180,8 +180,8 @@ function resolveConfig(config, env = process.env) {
 }
 
 // 05-start llama /health wait (M5). Order: overrides.llamaWaitSec (explicit user choice) > max(180, 2 x the load time 03-optimize
-// measured for the recommended candidate) > 300. Capped at 540 (05-start itself runs under 600 s deadlines).
-const LLAMA_WAIT = { floorSec: 180, defaultSec: 300, maxSec: 540 };
+// measured for the recommended candidate) > 300. Capped at 480 so 05-start (60 s mutex + this + 30 s Gateway + checks) fits its 600 s deadline.
+const LLAMA_WAIT = { floorSec: 180, defaultSec: 300, maxSec: 480 };
 function decideLlamaWaitSec({ overrideSec, measuredLoadMs } = {}) {
   if (Number.isInteger(overrideSec) && overrideSec > 0) return { sec: Math.min(LLAMA_WAIT.maxSec, overrideSec), source: 'override' };
   if (Number.isFinite(measuredLoadMs) && measuredLoadMs > 0) {

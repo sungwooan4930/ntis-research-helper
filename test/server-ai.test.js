@@ -129,7 +129,7 @@ test('ai route: local off + verified cloud available → distinct 503 quoting th
       assert.strictEqual(r.status, 503);
       const body = await r.json();
       assert.strictEqual(body.code, 'LOCAL_OFF_CLOUD_CONSENT');
-      assert.ok(body.error.includes('운영자 AI 서버가 꺼져 있습니다'), body.error);
+      assert.ok(body.error.includes('운영자 AI 서버가 응답하지 않습니다') && !body.error.includes('꺼져 있습니다'), body.error);
       assert.ok(body.error.includes(`'${CLOUD_CONSENT_LABEL}'`), body.error);
       assert.ok(body.error.includes('외부 무료 AI로 처리됩니다'), body.error);
     }

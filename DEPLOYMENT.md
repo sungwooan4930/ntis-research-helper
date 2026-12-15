@@ -17,7 +17,7 @@
 | 신청서 검토 (`/api/review`) | 평가와 같다. |
 | NTIS 검색 (`/api/search`) | AI와 무관. NTIS IP 허용 여부에 달려 있다([OPERATIONS.md](docs/OPERATIONS.md) 6절). |
 
-**`GROQ_PRIVACY_VERIFIED=true`(+ Groq 켜짐)를 대시보드에 넣은 뒤**에는: 평가·검토는 "외부 무료 AI 허용" 체크박스를 켠 사용자에게 Groq로 동작한다. 체크하지 않은 사용자는 503과 함께 "현재 운영자 AI 서버가 꺼져 있습니다. 입력란 아래의 '운영자 AI 서버가 응답하지 않을 때 외부 무료 AI(Groq 등)로 처리하는 것을 허용합니다.'에 체크하면 외부 무료 AI로 처리됩니다…"라는 별도 안내를 받는다(응답 `code: LOCAL_OFF_CLOUD_CONSENT`). 로컬(개인 PC + Tunnel)이 켜지면 동의 없이도 로컬로 처리된다.
+**`GROQ_PRIVACY_VERIFIED=true`(+ Groq 켜짐)를 대시보드에 넣은 뒤**에는: 평가·검토는 "외부 무료 AI 허용" 체크박스를 켠 사용자에게 Groq로 동작한다. 체크하지 않은 사용자는 503과 함께 "현재 운영자 AI 서버가 응답하지 않습니다(꺼져 있거나 요청이 몰린 상태). 입력란 아래의 '운영자 AI 서버가 응답하지 않을 때 외부 무료 AI(Groq 등)로 처리하는 것을 허용합니다.'에 체크하면 외부 무료 AI로 처리됩니다…"라는 별도 안내를 받는다(응답 `code: LOCAL_OFF_CLOUD_CONSENT`). 로컬(개인 PC + Tunnel)이 켜지면 동의 없이도 로컬로 처리된다.
 
 즉 Tunnel이 생기기 전에는 "평가·검토는 동의한 사용자 + Groq만"이라는 좁은 상태가 된다. 현재(`3006c0a`)는 동의와 무관하게 평가·검토가 동작하므로, 이 브랜치로 바꾸면 **일부 사용자에게는 기능이 줄어든다.** 이것은 미공개 연구계획서를 동의 없이 외부로 보내지 않기 위한 의도된 동작이다.
 
@@ -87,7 +87,7 @@
 각 단계 사이에 `GET /api/admin/ai-status`(Bearer `ADMIN_TOKEN`)와 로그로 상태를 확인한다. 상태 확인 방법은 [OPERATIONS.md](docs/OPERATIONS.md) 5절.
 
 1. **연구실에서 확인(완료).** 개발용 연구실 PC에서 `npm test`와 로컬 서비스 검증(`deploy/windows/*`, `node scripts/check-providers.js`). 개인 PC 이전 후 같은 검증은 개인 PC에서 `.\setup.cmd`로 다시 한다(개인 PC 실측 대기). 결과는 [docs/benchmarks/](docs/benchmarks/)와 [최종 보고서](docs/superpowers/reports/2026-12-14-llm-infra-report.md).
-2. **클라우드 전용으로 배포(Tunnel 전).** 0절의 결정 B를 택한 경우에만. `LOCAL_ENABLED=false`, `GROQ_ENABLED=true`, `GROQ_PRIVACY_VERIFIED=true`, `OPENROUTER_ENABLED=true`(키워드), `OPENROUTER_PRIVACY_VERIFIED=false`. 배포 후 키워드, 동의 체크한 평가, 동의 없는 평가(503 + "운영자 AI 서버가 꺼져 있습니다 … 체크하면 외부 무료 AI로 처리됩니다" 안내여야 함)를 각각 확인한다.
+2. **클라우드 전용으로 배포(Tunnel 전).** 0절의 결정 B를 택한 경우에만. `LOCAL_ENABLED=false`, `GROQ_ENABLED=true`, `GROQ_PRIVACY_VERIFIED=true`, `OPENROUTER_ENABLED=true`(키워드), `OPENROUTER_PRIVACY_VERIFIED=false`. 배포 후 키워드, 동의 체크한 평가, 동의 없는 평가(503 + "운영자 AI 서버가 응답하지 않습니다 … 체크하면 외부 무료 AI로 처리됩니다" 안내여야 함)를 각각 확인한다.
 3. **개인 PC 준비와 Tunnel 준비.** 개인 PC에서 [START-HERE.md](START-HERE.md)의 `.\setup.cmd`를 끝내고 보고서 번들을 연구실에서 검토·승인한다. 그 뒤 [docs/CLOUDFLARE.md](docs/CLOUDFLARE.md)의 14단계(개인 PC의 `deploy\windows\enable-tunnel.ps1`)를 따른다. Render에는 아직 반영하지 않는다.
 4. **합성 데이터로 연결 확인.** 무인증 요청이 차단되는지, Service Token + Gateway 키로는 통과하는지 먼저 확인한다.
 5. **Local 활성화.** `LOCAL_API_URL`, `LOCAL_API_KEY`, `CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET`을 입력하고 `LOCAL_ENABLED=true`. 관리자 API에서 `local`이 enabled, breaker CLOSED인지 확인한다.
