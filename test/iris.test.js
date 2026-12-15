@@ -243,3 +243,66 @@ test('createAnnouncements: 콜드 대기 시간이 지나도 갱신이 진행 �
   assert.strictEqual(p3.error, true);
   assert.strictEqual(p3.pending, false);
 });
+
+// ---------- 최종 리뷰 반영 ----------
+
+test('상세 요청이 연속 3번 실패하면 나머지 상세는 요청하지 않는다', async () => {
+  const calls = [];
+  const many = '<p>전체8건 현재 페이지 1/1</p>' + Array.from({ length: 8 }, (_, i) =>
+    `<li><span class="inst_title">부처 &gt; 기관</span><strong class="title"><a href="" onclick="f_x_view('70${i}','ancmIng')">공고 번호 ${i} 입니다</a></strong></li>`).join('');
+  const fetchText = async (url) => {
+    calls.push(url);
+    if (url.includes('ancmIng&pageIndex')) return many;
+    if (url.includes('ancmPre&pageIndex')) return '<p>전체0건 현재 페이지 1/1</p>';
+    throw new Error('503');
+  };
+  const a = iris.createAnnouncements({ fetchText, now: () => T0, delayMs: 0, log: () => {} });
+  const p = await a.get();
+  assert.strictEqual(calls.filter((u) => u.includes('retrieveBsnsAncmView')).length, 3);
+  assert.strictEqual(p.open.length, 8);
+  assert.strictEqual(p.stale, true); // 날짜를 대부분 못 읽었으면 새 데이터라도 stale로 알린다
+});
+
+test('상세 실패 시 이전 캐시의 접수기간을 다시 쓰고, 15분 뒤 다시 갱신한다', async () => {
+  let t = T0;
+  let detailDown = false;
+  const f = fakeIris({ detail: () => { if (detailDown) throw new Error('503'); return fx('detail.html'); } });
+  const logs = [];
+  const a = iris.createAnnouncements({ fetchText: f.fetchText, now: () => t, delayMs: 0, log: (m) => logs.push(m) });
+  await a.get();
+  detailDown = true;
+  t = T0 + 3 * 3600e3 + 1;
+  await a.get();
+  for (let i = 0; i < 20; i++) await tick();
+  const p = await a.get();
+  assert.ok(p.open.every((x) => x.endDate === '2027-01-06'));
+  assert.strictEqual(p.stale, true);
+  assert.ok(logs.some((m) => String(m).includes('IRIS_DETAIL')));
+  // 15분 뒤 다시 시도(3시간을 기다리지 않음)
+  detailDown = false;
+  const n = f.calls.length;
+  t += 16 * 60e3;
+  await a.get();
+  for (let i = 0; i < 20; i++) await tick();
+  assert.ok(f.calls.length > n);
+  assert.strictEqual((await a.get()).stale, false);
+});
+
+test('한 상태 목록만 카운트 문구 없이 비어 있으면 다른 목록은 그대로 보여 준다', async () => {
+  const f = fakeIris({ pre: '<html><body><p>공고가 없습니다</p></body></html>' });
+  const a = iris.createAnnouncements({ fetchText: f.fetchText, now: () => T0, delayMs: 0, log: () => {} });
+  const p = await a.get();
+  assert.strictEqual(p.error, false);
+  assert.strictEqual(p.open.length, 2);
+  assert.strictEqual(p.upcoming.length, 0);
+});
+
+test('defaultFetchText: IRIS 밖으로 리다이렉트되면 거부한다', async () => {
+  const orig = global.fetch;
+  global.fetch = async () => ({ ok: true, status: 200, url: 'https://evil.example/x', text: async () => '<p>x</p>' });
+  try {
+    await assert.rejects(iris.defaultFetchText('https://www.iris.go.kr/contents/a'), (e) => e.code === 'IRIS_REDIRECT');
+  } finally {
+    global.fetch = orig;
+  }
+});

@@ -929,7 +929,7 @@ $annTrack.addEventListener('wheel', (e) => {
 async function loadAnnouncements(attempt = 0) {
   let data = null;
   try {
-    const r = await requestJSON('/api/announcements');
+    const r = await requestJSON('/api/announcements', attempt > 0 ? { cache: 'no-store' } : {});
     data = r.ok && r.data && Array.isArray(r.data.open) ? r.data : null;
   } catch (e) {
     data = null;

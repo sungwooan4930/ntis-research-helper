@@ -52,3 +52,12 @@ test('createApp: 기본 announcements는 생성만으로 IRIS에 요청하지 �
     global.fetch = orig;
   }
 });
+
+test('GET /api/announcements: pending·error 응답은 브라우저가 캐시하지 않는다(no-store)', async () => {
+  for (const extra of [{ pending: true, error: true }, { error: true, pending: false }]) {
+    await withServer({ orchestrator: {}, announcements: { get: async () => ({ ...PAYLOAD, open: [], updatedAt: null, stale: true, ...extra }) } }, async (base) => {
+      const r = await fetch(`${base}/api/announcements`);
+      assert.match(r.headers.get('cache-control') || '', /no-store/);
+    });
+  }
+});

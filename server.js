@@ -189,7 +189,8 @@ function createApp({ orchestrator, adminToken = process.env.ADMIN_TOKEN, announc
     } catch (e) {
       payload = { updatedAt: null, stale: true, error: true, source: 'IRIS', sourceUrl: iris.SOURCE_URL, open: [], upcoming: [] };
     }
-    res.set('Cache-Control', 'public, max-age=300');
+    // 첫 갱신 진행 중(pending)·실패 응답은 캐시하지 않아야 재시도가 서버에 닿는다
+    res.set('Cache-Control', payload.error || payload.pending ? 'no-store' : 'public, max-age=300');
     res.json(payload);
   });
 
