@@ -244,7 +244,10 @@ function gateLines(g) {
   const verdict = g.keep === true ? 'LoRA 유지' : g.keep === false ? 'LoRA 제거 권고' : NOT_MEASURED;
   L.push(`- LoRA 게이트 (${label}): ${verdict}`);
   if (arr(g.reasons).length) L.push(`  - 사유: ${arr(g.reasons).map((s) => txt(s, 120)).join('; ')}`);
-  const side = (name, x) => (isObj(x) ? `${name}: 평가 한자 ${num(x.evaluation && x.evaluation.hanzi)}건, 검토 한자 ${num(x.review && x.review.hanzi)}건` : `${name}: ${NOT_RUN}`);
+  const errTxt = (t) => (isObj(t) && isNum(t.errors) && t.errors > 0 ? ` (응답 실패 ${t.errors}건은 판정에서 제외)` : '');
+  const side = (name, x) => (isObj(x)
+    ? `${name}: 평가 한자 ${num(x.evaluation && x.evaluation.hanzi)}건${errTxt(x.evaluation)}, 검토 한자 ${num(x.review && x.review.hanzi)}건${errTxt(x.review)}`
+    : `${name}: ${NOT_RUN}`);
   L.push(`  - ${side('LoRA 사용', g.withLora)}`, `  - ${side('LoRA 없음(기준선)', g.without)}`);
   if (g.authoritative !== true) L.push('  - 참고용 판정은 LoRA를 제거할 근거가 되지 않습니다 (30건 전체 실행으로 확정).');
   if (g.applied !== undefined) L.push(`  - 설정 반영(제거) 여부: ${g.applied === true ? '반영함' : '반영 안 함'}`);

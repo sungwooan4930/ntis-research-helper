@@ -262,3 +262,12 @@ test('report: gpuAtStart, load time and skipped gateway levels are shown', () =>
   const plain = build();
   assert.ok(!plain.includes('측정 생략') && !plain.includes('최적화 시작 시 GPU'));
 });
+
+test('report: LoRA gate lines show request errors excluded from the verdict', () => {
+  const g = { keep: true, reasons: [], quick: false, authoritative: true,
+    withLora: { evaluation: { schemaOk: 29, total: 30, hanzi: 1, errors: 1 }, review: { schemaOk: 30, total: 30, hanzi: 0, errors: 0 } },
+    without: { evaluation: { schemaOk: 30, total: 30, hanzi: 14, errors: 0 }, review: { schemaOk: 30, total: 30, hanzi: 15 } } };
+  const md = build({ tests: { ...tests, mode: 'full', quality: { ...tests.quality, quick: false, cases: 30 }, loraGate: g } });
+  assert.match(md, /평가 한자 1건 \(응답 실패 1건은 판정에서 제외\), 검토 한자 0건/);
+  assert.ok(!/검토 한자 0건 \(응답 실패/.test(md));
+});

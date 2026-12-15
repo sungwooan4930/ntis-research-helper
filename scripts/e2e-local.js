@@ -36,7 +36,8 @@ const { outputRowValid } = require('../deploy/lib/output-valid');
 //   }
 //   skipped: [ { check, reason } ]
 //   scenarios: [ { key, name, status: pass|fail|unverified|skipped, evidence(숫자·코드만) } ]
-//   quality: { quick, cases, evaluation, review, gate: { evaluation, review: { schemaOk, total, hanzi } }, combined(참고용 합산) }
+//   quality: { quick, cases, evaluation, review, gate: { evaluation, review: { schemaOk, total, hanzi, errors } }, combined(참고용 합산) }
+//            errors = 모델 출력 없이 실패한 요청(시간 초과 등). LoRA 게이트는 이를 품질 비교에서 뺀다.
 //   loraGate: (07-test -WithLoraGate가 추가) { keep, reasons, withLora, without } | { skipped } | { inconclusive }
 // 종료 코드: 0 passed, 1 실패 또는 오류.
 
@@ -527,6 +528,9 @@ async function runQ1(srv, idxs) {
       } else {
         const ev = r.requestId ? eventFor(srv, r.requestId) : null;
         row.errorCode = ev && ev.errorCode; row.logDurationMs = ev && ev.durationMs; row.outputTokens = ev && ev.outputTokens; row.logProvider = ev && ev.provider;
+        // schemaValid === false: the model answered but the output failed validation (a quality failure).
+        // Anything else (timeout, connection, server error before any output) is a request error, not a quality signal.
+        row.schemaValid = ev ? ev.schemaValid : undefined;
       }
       rows[task].push(row);
       console.log(JSON.stringify({ q: task, ...row }));
@@ -537,7 +541,9 @@ async function runQ1(srv, idxs) {
     const okRows = rs.filter((r) => r.status === 200 && r.schemaOk);
     const sum = {
       requests: rs.length, success: okRows.length, successRate: round(okRows.length / rs.length, 3),
-      failures: rs.filter((r) => r.status !== 200).map((r) => ({ i: r.i, status: r.status, errorCode: r.errorCode, ms: r.ms, outputTokens: r.outputTokens })),
+      failures: rs.filter((r) => r.status !== 200).map((r) => ({ i: r.i, status: r.status, errorCode: r.errorCode, ms: r.ms, outputTokens: r.outputTokens, schemaValid: r.schemaValid })),
+      // non-200 without an invalid model output (timeouts etc.): excluded from the LoRA gate's quality comparison
+      requestErrors: rs.filter((r) => r.status !== 200 && r.schemaValid !== false).length,
       localProvider: rs.filter((r) => r.provider === 'local').length,
       hanContaminated: okRows.filter((r) => r.han).length,
       hanzi: rs.filter((r) => r.status === 200 && r.han).length, // 스키마 실패 응답 포함
@@ -564,8 +570,8 @@ async function runQ1(srv, idxs) {
       combined: { schemaOk: evaluation.success + review.success, total: evaluation.requests + review.requests, hanzi: evaluation.hanzi + review.hanzi },
       // per-task counts: the LoRA gate (deploy/lib/lora-gate.js) judges each task on its own, then ANDs
       gate: {
-        evaluation: { schemaOk: evaluation.success, total: evaluation.requests, hanzi: evaluation.hanzi },
-        review: { schemaOk: review.success, total: review.requests, hanzi: review.hanzi },
+        evaluation: { schemaOk: evaluation.success, total: evaluation.requests, hanzi: evaluation.hanzi, errors: evaluation.requestErrors },
+        review: { schemaOk: review.success, total: review.requests, hanzi: review.hanzi, errors: review.requestErrors },
       },
     },
   };

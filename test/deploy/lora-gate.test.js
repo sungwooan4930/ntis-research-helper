@@ -77,3 +77,34 @@ test('lora-gate: invalid input throws', () => {
   assert.throws(() => evaluateLoraGate(run(5, 0, 6), run(5, 0, 30)), /same total/);
   assert.throws(() => evaluateLoraGate({ evaluation: one(30, 0) }, run(30, 0)));
 });
+
+// --- request errors (timeouts etc.) are not a quality signal (2026-12-15 personal-PC rerun) ---
+test('lora-gate: personal-PC rerun (eval 29/30 with 1 timeout, hanzi 1 vs 14) → keep', () => {
+  const r = evaluateLoraGate(
+    { evaluation: { schemaOk: 29, total: 30, hanzi: 1, errors: 1 }, review: { schemaOk: 30, total: 30, hanzi: 0, errors: 0 } },
+    { evaluation: { schemaOk: 30, total: 30, hanzi: 14, errors: 0 }, review: { schemaOk: 30, total: 30, hanzi: 15, errors: 0 } },
+  );
+  assert.strictEqual(r.keep, true);
+  assert.deepStrictEqual(r.reasons, []);
+});
+test('lora-gate: an invalid model output (not a request error) is still worse than without → drop', () => {
+  const r = evaluateLoraGate(run(29, 0), run(30, 0));
+  assert.strictEqual(r.keep, false);
+  assert.ok(r.reasons.some((x) => /invalid outputs 1 is worse than without LoRA 0/.test(x)));
+});
+test('lora-gate: errors on the without side do not make the LoRA look worse', () => {
+  const r = evaluateLoraGate(run(30, 0), { evaluation: { schemaOk: 28, total: 30, hanzi: 9, errors: 2 }, review: { schemaOk: 30, total: 30, hanzi: 9 } });
+  assert.strictEqual(r.keep, true);
+});
+test('lora-gate: more than 10% request errors → throws (inconclusive, never a drop verdict)', () => {
+  assert.throws(
+    () => evaluateLoraGate({ evaluation: { schemaOk: 26, total: 30, hanzi: 0, errors: 4 }, review: one(30, 0) }, run(30, 5)),
+    /4\/30 requests failed/,
+  );
+  // exactly 10% is still judged
+  assert.strictEqual(evaluateLoraGate({ evaluation: { schemaOk: 27, total: 30, hanzi: 0, errors: 3 }, review: one(30, 0) }, run(30, 5)).keep, true);
+});
+test('lora-gate: errors must be a non-negative integer and fit in total', () => {
+  assert.throws(() => evaluateLoraGate({ evaluation: { schemaOk: 30, total: 30, hanzi: 0, errors: -1 }, review: one(30, 0) }, run(30, 0)));
+  assert.throws(() => evaluateLoraGate({ evaluation: { schemaOk: 30, total: 30, hanzi: 0, errors: 1 }, review: one(30, 0) }, run(30, 0)), /exceeds total/);
+});
