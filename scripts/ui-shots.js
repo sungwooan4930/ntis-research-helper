@@ -45,6 +45,7 @@ window.__ui = {
 
 const SCENARIOS = [
   { name: 'home', steps: [] },
+  { name: 'home-upcoming', steps: ['await __ui.until(() => __ui.idle())', "__ui.click('#annTabUpcoming')"] },
   { name: 'search-results', steps: [`__ui.set('searchQuery','딥러닝 신약')`, `__ui.click('#searchBtn')`, `await __ui.until(() => __ui.filled('searchResult'))`, `window.scrollTo(0,0)`] },
   { name: 'search-empty', steps: [`__ui.set('searchQuery','결과없음 테스트')`, `__ui.click('#searchBtn')`, `await __ui.until(() => __ui.filled('searchResult'))`, `window.scrollTo(0,0)`] },
   { name: 'search-error', steps: [`__ui.set('searchQuery','오류 테스트')`, `__ui.click('#searchBtn')`, `await __ui.until(() => __ui.filled('searchResult'))`, `window.scrollTo(0,0)`] },

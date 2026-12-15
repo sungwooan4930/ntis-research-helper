@@ -341,7 +341,7 @@ async function runSearch(page) {
     currentTotal = Number(data.total) || (data.projects || []).length;
     renderSearchResults(data.projects);
     renderPagination(currentTotal, currentPage);
-    if (page > 1 || window.scrollY > $('resultsRegion').offsetTop) $('resultsRegion').scrollIntoView({ block: 'start' });
+    $('resultsRegion').scrollIntoView({ block: 'start', behavior: page > 1 || REDUCED_MOTION.matches ? 'auto' : 'smooth' });
   } catch (err) {
     if (err && err.name === 'AbortError') {
       if (searchCtl === ctl) { $status.innerHTML = ''; $result.innerHTML = stateHtml({ title: '검색을 취소했습니다', actions: '<button type="button" class="btn btn--secondary btn--sm" data-retry-search>다시 검색</button>' }); }
@@ -742,4 +742,198 @@ $('reviewResult').addEventListener('click', (e) => {
 });
 
 // 노드 테스트용 (브라우저에서는 무시)
+// ===== 홈: 공모 공고 띠 (GET /api/announcements, 데이터는 IRIS 공개 목록) =====
+const REDUCED_MOTION = window.matchMedia('(prefers-reduced-motion: reduce)');
+const MOTION = !REDUCED_MOTION.matches && 'IntersectionObserver' in window;
+if (MOTION) document.documentElement.classList.add('js-motion');
+
+let revealIO = null;
+function observeReveal(els) {
+  if (!MOTION) return;
+  if (!revealIO) {
+    revealIO = new IntersectionObserver((entries) => {
+      entries.forEach((en) => {
+        if (!en.isIntersecting && en.boundingClientRect.bottom > 0) return; // 이미 지나간(위쪽) 요소는 바로 보이게
+        en.target.classList.add('is-in');
+        revealIO.unobserve(en.target);
+        en.target.querySelectorAll('[data-count]').forEach(countUp);
+      });
+    }, { rootMargin: '0px 0px -8% 0px' });
+  }
+  els.forEach((el) => revealIO.observe(el));
+}
+function countUp(el) {
+  const to = Number(el.dataset.count);
+  if (!MOTION || !(to > 0)) return;
+  const dur = Math.min(600, 200 + to * 20);
+  const t0 = performance.now();
+  const step = (t) => {
+    const p = Math.min(1, (t - t0) / dur);
+    el.textContent = 'D-' + Math.round(to * (1 - Math.pow(1 - p, 3)));
+    if (p < 1) requestAnimationFrame(step);
+  };
+  el.textContent = 'D-0';
+  requestAnimationFrame(step);
+}
+observeReveal(Array.from(document.querySelectorAll('.hero .reveal')));
+
+const ann = { data: null, view: 'open' };
+const $annTrack = $('annTrack');
+const annTabs = [$('annTabOpen'), $('annTabUpcoming')];
+
+function annCard(x, kind, today, i) {
+  const url = Ann.safeIrisUrl(x.url);
+  if (!url) return '';
+  const org = [x.ministry, x.agency].filter(Boolean).map(escapeHtml).join(' · ');
+  const range = Ann.annRange(x.startDate, x.endDate);
+  let when = '';
+  if (kind === 'open') {
+    const d = Ann.annDeadline(x.endDate, today);
+    if (d) {
+      when = d.n === 0
+        ? '<span class="ann-card__big ann-card__big--sm">오늘 마감</span>'
+        : `<span class="ann-card__big" data-count="${d.n}">${d.text}</span>`;
+      if (d.soon) when += '<span class="ann-card__soon">마감 임박</span>';
+    } else {
+      when = '<span class="ann-card__big ann-card__big--sm">접수 중</span>';
+    }
+  } else {
+    when = x.startDate
+      ? `<span class="ann-card__big ann-card__big--sm">${Ann.annMd(x.startDate)} 시작</span>`
+      : '<span class="ann-card__big ann-card__big--sm">일정 미정</span>';
+  }
+  const dates = range
+    ? `<span>접수 ${range}</span>`
+    : `<span>${x.postedAt ? '공고 ' + escapeHtml(Ann.annMd(x.postedAt)) : '접수기간은 원문 확인'}</span>`;
+  return `<li class="ann-card reveal" style="--i:${Math.min(i, 6)}">
+    <a class="ann-card__link" href="${escapeHtml(url)}" target="_blank" rel="noopener">
+      <span class="ann-card__top"><span class="ann-tag ${kind === 'open' ? 'ann-tag--open' : 'ann-tag--pre'}">${kind === 'open' ? '접수 중' : '접수 예정'}</span><span class="ann-card__type">${escapeHtml(x.type || '')}</span></span>
+      <span class="ann-card__when">${when}</span>
+      <span class="ann-card__title">${escapeHtml(x.title)}</span>
+      <span class="ann-card__org">${org}</span>
+      <span class="ann-card__dates">${dates}<span aria-hidden="true">IRIS ↗</span></span>
+      <span class="sr-only">(IRIS 원문, 새 창)</span>
+    </a>
+  </li>`;
+}
+
+function annIrisLink(text) {
+  const src = (ann.data && Ann.safeIrisUrl(ann.data.sourceUrl)) || 'https://www.iris.go.kr/contents/retrieveBsnsAncmBtinSituListView.do';
+  return `<a href="${escapeHtml(src)}" target="_blank" rel="noopener">${text}<span class="sr-only"> (새 창)</span></a>`;
+}
+
+function renderAnn() {
+  const d = ann.data;
+  const $panel = $('annPanel');
+  $panel.setAttribute('aria-busy', 'false');
+  $panel.setAttribute('aria-labelledby', ann.view === 'open' ? 'annTabOpen' : 'annTabUpcoming');
+  const usable = (arr) => (Array.isArray(arr) ? arr : []).filter((x) => x && Ann.safeIrisUrl(x.url));
+  const open = usable(d && d.open);
+  const upcoming = usable(d && d.upcoming);
+  const failed = !d || d.error;
+  $('annCountOpen').textContent = failed ? '' : String(open.length);
+  $('annCountUpcoming').textContent = failed ? '' : String(upcoming.length);
+
+  const upd = d && Ann.annUpdated(d.updatedAt, Date.now());
+  $('annMeta').innerHTML = failed
+    ? annIrisLink('IRIS에서 전체 공고 보기 ↗')
+    : `IRIS 기준 · ${escapeHtml(upd ? upd.text : '')}${upd && upd.late ? ' · <span class="ann__late">갱신 지연</span>' : ''} · ${annIrisLink('전체 보기 ↗')}`;
+
+  const today = Ann.annToday(Date.now());
+  const list = ann.view === 'open' ? open : upcoming;
+  let html;
+  if (failed) {
+    html = `<li class="ann__state"><strong>공고를 불러오지 못했습니다</strong>IRIS 응답을 받지 못했습니다. ${annIrisLink('IRIS에서 직접 확인하기 ↗')}</li>`;
+  } else if (!list.length) {
+    html = `<li class="ann__state"><strong>${ann.view === 'open' ? '지금 접수 중인 공모가 없습니다' : '접수 예정인 공모가 없습니다'}</strong>${annIrisLink('IRIS 사업공고 바로가기 ↗')}</li>`;
+  } else {
+    html = list.map((x, i) => annCard(x, ann.view, today, i)).join('');
+  }
+  $annTrack.innerHTML = html;
+  $annTrack.scrollLeft = 0;
+  if (!MOTION) $annTrack.querySelectorAll('.reveal').forEach((el) => el.classList.add('is-in'));
+  else observeReveal(Array.from($annTrack.querySelectorAll('.reveal')));
+  updateAnnArrows();
+}
+
+function selectAnnTab(view, focus) {
+  ann.view = view;
+  annTabs.forEach((t) => {
+    const on = t.dataset.ann === view;
+    t.setAttribute('aria-selected', on ? 'true' : 'false');
+    t.tabIndex = on ? 0 : -1;
+    if (on && focus) t.focus();
+  });
+  if (ann.data !== null) renderAnn();
+}
+annTabs.forEach((t, i) => {
+  t.addEventListener('click', () => selectAnnTab(t.dataset.ann));
+  t.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft' && e.key !== 'Home' && e.key !== 'End') return;
+    e.preventDefault();
+    const j = e.key === 'Home' ? 0 : e.key === 'End' ? 1 : 1 - i;
+    selectAnnTab(annTabs[j].dataset.ann, true);
+  });
+});
+
+// 띠 이동: 좌우 버튼, 마우스 끌기, 세로 휠 → 가로 (끝에 닿으면 페이지 스크롤로 넘김)
+function updateAnnArrows() {
+  const max = $annTrack.scrollWidth - $annTrack.clientWidth;
+  $('annPrev').disabled = $annTrack.scrollLeft <= 2;
+  $('annNext').disabled = $annTrack.scrollLeft >= max - 2;
+}
+function scrollAnn(dir) {
+  $annTrack.scrollBy({ left: dir * Math.max(240, $annTrack.clientWidth * 0.85), behavior: REDUCED_MOTION.matches ? 'auto' : 'smooth' });
+}
+$('annPrev').addEventListener('click', () => scrollAnn(-1));
+$('annNext').addEventListener('click', () => scrollAnn(1));
+$annTrack.addEventListener('scroll', updateAnnArrows, { passive: true });
+window.addEventListener('resize', updateAnnArrows);
+$annTrack.addEventListener('wheel', (e) => {
+  if (Math.abs(e.deltaY) <= Math.abs(e.deltaX) || e.ctrlKey) return;
+  const max = $annTrack.scrollWidth - $annTrack.clientWidth;
+  if (max <= 0) return;
+  if ((e.deltaY < 0 && $annTrack.scrollLeft <= 0) || (e.deltaY > 0 && $annTrack.scrollLeft >= max - 1)) return;
+  e.preventDefault();
+  $annTrack.scrollLeft += e.deltaY;
+}, { passive: false });
+(function enableDrag() {
+  let down = null;
+  let moved = false;
+  $annTrack.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'mouse' || e.button !== 0) return;
+    down = { x: e.clientX, left: $annTrack.scrollLeft, id: e.pointerId };
+    moved = false;
+  });
+  $annTrack.addEventListener('pointermove', (e) => {
+    if (!down || e.pointerId !== down.id) return;
+    const dx = e.clientX - down.x;
+    if (!moved && Math.abs(dx) > 6) {
+      moved = true;
+      $annTrack.classList.add('is-dragging');
+      $annTrack.setPointerCapture(e.pointerId);
+    }
+    if (moved) $annTrack.scrollLeft = down.left - dx;
+  });
+  const end = () => {
+    if (!down) return;
+    down = null;
+    if (moved) requestAnimationFrame(() => $annTrack.classList.remove('is-dragging'));
+  };
+  $annTrack.addEventListener('pointerup', end);
+  $annTrack.addEventListener('pointercancel', end);
+  $annTrack.addEventListener('click', (e) => { if (moved) { e.preventDefault(); moved = false; } }, true);
+})();
+
+async function loadAnnouncements() {
+  try {
+    const { ok, data } = await requestJSON('/api/announcements');
+    ann.data = ok && data && Array.isArray(data.open) ? data : { error: true, open: [], upcoming: [] };
+  } catch (e) {
+    ann.data = { error: true, open: [], upcoming: [] };
+  }
+  renderAnn();
+}
+loadAnnouncements();
+
 if (typeof module !== 'undefined' && module.exports) module.exports = { escapeHtml, fmtFund, fmtPeriod, safeNtisUrl };

@@ -18,7 +18,7 @@
   </script>
   <title>NTIS 국가R&D 과제 검색 · AI 평가 · 신청서 검토 도우미</title>
   <link rel="preload" href="/fonts/PretendardVariable.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="/style.css?v=20261215" />
+  <link rel="stylesheet" href="/style.css?v=20261215h" />
 
   <!-- Google AdSense -->
   <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-2561714903615592"
@@ -36,6 +36,7 @@
         <button class="tab" type="button" role="tab" id="tab-review" data-tab="review" aria-controls="review" aria-selected="false" tabindex="-1">신청서 평가·수정</button>
       </nav>
       <a class="header-link" href="/guide-ntis-search.html">이용 안내</a>
+      <a class="pill pill--ink header-cta" href="#evaluate">제안서 평가받기</a>
     </div>
   </header>
 
@@ -45,12 +46,13 @@
 
   <main id="main" tabindex="-1">
     <!-- ==================== 유사 과제 검색 ==================== -->
-    <section id="search" class="panel active" role="tabpanel" aria-labelledby="tab-search">
-      <div class="search-head">
-        <h1 class="page-title">국가R&D 유사 과제 검색</h1>
-        <p class="page-lead">NTIS에 등록된 과제를 찾아 비교하고, 신청서와 겹치는 부분을 확인하세요.</p>
+    <section id="search" class="panel panel--home active" role="tabpanel" aria-labelledby="tab-search">
+      <div class="hero">
+        <p class="hero__eyebrow reveal">국가R&D 과제 검색 · 제안서 평가</p>
+        <h1 class="hero__title reveal" style="--d:60ms">지원할 공모를 찾고,<br class="hero__br" /> 제안서를 다듬으세요</h1>
+        <p class="hero__lead reveal" style="--d:120ms">NTIS에 등록된 국가R&D 과제를 검색하고, 내 제안서를 AI로 평가받으세요. 지금 접수 중인 공모도 함께 확인할 수 있습니다.</p>
 
-        <form id="searchForm" class="search-form" role="search" novalidate>
+        <form id="searchForm" class="search-form reveal" style="--d:180ms" role="search" novalidate>
           <label class="sr-only" for="searchQuery">검색어</label>
           <div class="search-bar">
             <input type="search" id="searchQuery" name="query" autocomplete="off" enterkeyhint="search"
@@ -118,9 +120,37 @@
             </details>
           </div>
         </form>
+
+        <div class="hero__ctas reveal" style="--d:240ms">
+          <a class="pill pill--lime" href="#evaluate">제안서 평가받기</a>
+          <a class="pill pill--soft" href="#review">신청서 검토·수정</a>
+        </div>
       </div>
 
-      <div class="results" id="resultsRegion">
+      <section class="ann" id="annBand" aria-labelledby="annTitle">
+        <div class="ann__inner">
+          <div class="ann__head">
+            <h2 class="ann__title" id="annTitle">공모 공고</h2>
+            <div class="ann__tabs" role="tablist" aria-label="공고 상태">
+              <button type="button" class="ann__tab" role="tab" id="annTabOpen" data-ann="open" aria-controls="annPanel" aria-selected="true">접수 중 <span class="ann__count" id="annCountOpen"></span></button>
+              <button type="button" class="ann__tab" role="tab" id="annTabUpcoming" data-ann="upcoming" aria-controls="annPanel" aria-selected="false" tabindex="-1">접수 예정 <span class="ann__count" id="annCountUpcoming"></span></button>
+            </div>
+            <p class="ann__meta" id="annMeta"></p>
+            <div class="ann__nav">
+              <button type="button" class="ann__arrow" id="annPrev" aria-label="이전 공고 보기" disabled>←</button>
+              <button type="button" class="ann__arrow" id="annNext" aria-label="다음 공고 보기" disabled>→</button>
+            </div>
+          </div>
+          <div id="annPanel" role="tabpanel" aria-labelledby="annTabOpen" aria-busy="true">
+            <ul class="ann__track" id="annTrack">
+              <li class="ann-card ann-card--skel" aria-hidden="true"></li><li class="ann-card ann-card--skel" aria-hidden="true"></li><li class="ann-card ann-card--skel" aria-hidden="true"></li>
+            </ul>
+          </div>
+          <p class="ann__note">공고명·기관·접수기간은 범부처통합연구지원시스템(IRIS) 공개 목록에서 가져옵니다. 지원 전 반드시 원문 공고를 확인하세요.</p>
+        </div>
+      </section>
+
+      <div class="results home-results" id="resultsRegion">
         <div id="searchStatus" class="results__status" aria-live="polite"></div>
         <div id="searchResult" class="result"></div>
         <nav id="searchPagination" class="pagination" aria-label="검색 결과 페이지"></nav>
@@ -229,7 +259,8 @@
     </div>
   </footer>
 
-  <script src="/diff.js?v=20261215"></script>
-  <script src="/app.js?v=20261215"></script>
+  <script src="/ann.js?v=20261215h"></script>
+  <script src="/diff.js?v=20261215h"></script>
+  <script src="/app.js?v=20261215h"></script>
 </body>
 </html>
