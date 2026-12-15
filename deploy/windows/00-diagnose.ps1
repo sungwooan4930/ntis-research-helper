@@ -157,7 +157,8 @@ if (-not $smi) {
     $gpu.reason = if ($q.reason) { $q.reason } else { "nvidia-smi query failed (exit $($q.exitCode)): $($q.text)" }
   }
   $h = Invoke-Capture -File $smi.Source -ArgString '' -TimeoutSec 20
-  if ($h.ok -and $h.text -match 'CUDA Version:\s*([0-9]+\.[0-9]+)') { $gpu.driverCudaVersion = $Matches[1] }
+  # Header formats: 'CUDA Version: 13.0' (older drivers) and 'CUDA UMD Version: 13.5' (newer drivers).
+  if ($h.ok -and $h.text -match 'CUDA(?:\s+[A-Za-z]+)?\s+Version\s*:\s*([0-9]+\.[0-9]+)') { $gpu.driverCudaVersion = $Matches[1] }
 }
 if (-not $gpu.available) {
   # Fallback: name and driver only (no VRAM info; Win32 AdapterRAM is unreliable above 4 GB).
