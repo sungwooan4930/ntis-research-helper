@@ -430,3 +430,59 @@ test('orchestrator: 검증 클라우드 없음 또는 이미 동의한 요청 �
   });
   await assert.rejects(consented.orch.run({ task: 'evaluation', text: TEXT, allowCloud: true }), (e) => e.code === 'ALL_FAILED' && e.cloudConsentAvailable === undefined);
 });
+
+// ---------- 한도 대기 안내와 검토 형식 오류 ----------
+const pair = (localImpl, groqImpl) => {
+  const local = fakeProvider(localImpl);
+  const groq = fakeProvider(groqImpl);
+  return { local, groq, ...setup({ descriptors: [desc('local', local), desc('groq', groq, { privacyVerified: true })] }) };
+};
+
+test('orchestrator: 한도 대기 중인 후보가 있으면 ALL_FAILED에 가장 이른 대기 시간을 싣는다', async () => {
+  const { orch, groq, now } = pair(fail('UNAVAILABLE'), fail('RATE_LIMITED', { retryAfterMs: 20000 }));
+  const run = () => orch.run({ task: 'review', text: TEXT, allowCloud: true });
+  await assert.rejects(run(), (e) => e.code === 'ALL_FAILED' && e.retryAfterMs === 20000);
+  now.advance(5000);
+  await assert.rejects(run(), (e) => e.code === 'ALL_FAILED' && e.retryAfterMs === 15000);
+  assert.strictEqual(groq.calls.length, 1, '대기 중에는 호출하지 않는다');
+});
+
+test('orchestrator: 한도 문제가 아니면 대기 시간이 없다', async () => {
+  const { orch } = pair(fail('UNAVAILABLE'), fail('UNAVAILABLE'));
+  await assert.rejects(orch.run({ task: 'review', text: TEXT, allowCloud: true }), (e) => e.code === 'ALL_FAILED' && e.retryAfterMs === undefined);
+});
+
+test('orchestrator: 동의하지 않은 요청에는 외부 AI의 대기 시간을 싣지 않는다', async () => {
+  const { orch, breaker, groq } = pair(fail('UNAVAILABLE'), ok(EVAL_OK));
+  breaker.cooldown('groq', 20000);
+  await assert.rejects(orch.run({ task: 'review', text: TEXT }), (e) => e.retryAfterMs === undefined && e.cloudConsentAvailable === true);
+  assert.strictEqual(groq.calls.length, 0);
+});
+
+test('orchestrator: 검토 작업의 형식 오류는 차단기를 열지 않고, 평가와 시간 초과는 연다', async () => {
+  const stateAfter3 = async (task, impl) => {
+    const { orch, breaker } = setup({ descriptors: [desc('local', fakeProvider(impl))] });
+    for (let i = 0; i < 3; i++) await assert.rejects(orch.run({ task, text: TEXT }));
+    return breaker.state('local').state;
+  };
+  assert.strictEqual(await stateAfter3('review', ok('형식 아님')), 'CLOSED');
+  assert.strictEqual(await stateAfter3('review_summary', fail('INVALID_OUTPUT')), 'CLOSED');
+  assert.strictEqual(await stateAfter3('evaluation', ok('형식 아님')), 'OPEN');
+  assert.strictEqual(await stateAfter3('review', fail('TIMEOUT')), 'OPEN');
+});
+
+test('orchestrator: 시험 요청이 취소되거나 형식 오류로 끝나면 다음 요청이 바로 시험할 수 있다', async () => {
+  const ctl = new AbortController();
+  const local = fakeProvider((req, n) => {
+    if (n === 1) { ctl.abort(); throw new AIError('CANCELLED', 'c'); }
+    return ok(n === 2 ? '형식 아님' : JSON.stringify({ gist: 'g', strengths: [], weaknesses: [], edits: [] }))();
+  });
+  const { orch, breaker, now } = setup({ descriptors: [desc('local', local)] });
+  breaker.cooldown('local', 1000);
+  now.advance(1000);
+  await assert.rejects(orch.run({ task: 'review', text: TEXT, signal: ctl.signal }), { code: 'CANCELLED' });
+  await assert.rejects(orch.run({ task: 'review', text: TEXT }), { code: 'ALL_FAILED' });
+  const r = await orch.run({ task: 'review', text: TEXT });
+  assert.strictEqual(r.meta.provider, 'local');
+  assert.strictEqual(breaker.state('local').state, 'CLOSED');
+});
