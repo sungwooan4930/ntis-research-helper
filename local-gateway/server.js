@@ -61,7 +61,9 @@ const str = (v) => (typeof v === 'string' ? v.trim() : '');
 function loadGatewayConfig(env = {}) {
   const maxInputChars = {};
   for (const name of Object.keys(TASKS)) {
-    maxInputChars[name] = posInt(env[INPUT_LIMIT_ENV[name]], TASKS[name].maxInputChars);
+    // 환경변수는 한도를 낮추기만 한다: 설치 때 만든 .env에 옛 한도가 남아 있어도 작업 한도를 넘지 않는다
+    const max = TASKS[name].maxInputChars;
+    maxInputChars[name] = Math.min(posInt(env[INPUT_LIMIT_ENV[name]], max), max);
   }
   return {
     host: str(env.HOST) || '127.0.0.1',

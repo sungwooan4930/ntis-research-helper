@@ -124,3 +124,9 @@ test('health: checkLlamaReady uses origin /health', async () => {
   assert.strictEqual(await checkLlamaReady({ config, fetchImpl: async () => new Response('', { status: 503 }) }), false);
   assert.strictEqual(await checkLlamaReady({ config, fetchImpl: async () => { throw new TypeError('fetch failed'); } }), false);
 });
+
+test('gateway config: 옛 .env의 큰 입력 한도는 작업 한도를 넘지 못한다', () => {
+  const c = loadGatewayConfig({ MAX_REVIEW_INPUT_CHARS: '20000', MAX_EVALUATION_INPUT_CHARS: '9000' });
+  assert.strictEqual(c.maxInputChars.review, 6500);
+  assert.strictEqual(c.maxInputChars.evaluation, 9000);
+});
