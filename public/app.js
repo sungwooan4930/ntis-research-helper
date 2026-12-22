@@ -1,6 +1,6 @@
 // app.js - 프론트엔드 로직 (의존성 없음)
 // API 계약은 그대로: GET /api/search, POST /api/search-assist {description}, POST /api/evaluate {content, allowCloud},
-// POST /api/upload (multipart file), POST /api/review {content, allowCloud}. 응답 본문의 값은 모두 escape 후 표시한다.
+// POST /api/upload (multipart file). 신청서 검토(/api/review, /api/review/summary)는 review.js. 응답 본문의 값은 모두 escape 후 표시한다.
 'use strict';
 
 const $ = (id) => document.getElementById(id);
@@ -29,7 +29,7 @@ function fmtPeriod(p) {
 }
 function startYear(p) { const m = String(p || '').match(/(\d{4})/); return m ? m[1] : ''; }
 
-// fetch → { ok, status, data }. JSON이 아닌 응답(프록시 오류 등)과 네트워크 오류도 문구로 바꾼다.
+// fetch → { ok, status, data, retryAfterSec }. JSON이 아닌 응답(프록시 오류 등)과 네트워크 오류도 문구로 바꾼다.
 async function requestJSON(url, opts = {}) {
   let res;
   try {
@@ -46,7 +46,7 @@ async function requestJSON(url, opts = {}) {
         : `요청을 처리하지 못했습니다 (오류 ${res.status}). 잠시 후 다시 시도해 주세요.`;
     data = { error: msg };
   }
-  return { ok: res.ok, status: res.status, data };
+  return { ok: res.ok, status: res.status, data, retryAfterSec: Number(res.headers.get('Retry-After')) || undefined };
 }
 
 // 진행 표시: 경과 시간, 오래 걸리면 안내, 취소 버튼. stop()으로 정리.
@@ -138,9 +138,6 @@ function formatEvalText(d) {
   t += '\n\n※ AI 참고 결과이며 공식 NTIS 평가가 아닙니다.';
   return t;
 }
-function formatReviewText(d) {
-  return `[신청서 검토 결과]\n강점:\n${(d.strengths || []).map((s) => `- ${s}`).join('\n')}\n약점:\n${(d.weaknesses || []).map((s) => `- ${s}`).join('\n')}\n\n종합: ${d.overallComment || ''}\n\n[수정 제안 전문]\n${d.revisedContent || ''}\n\n※ AI 참고 결과이며 공식 평가가 아닙니다.`;
-}
 function downloadText(filename, text) {
   const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
   const url = URL.createObjectURL(blob);
@@ -179,7 +176,6 @@ function wireResultActions(containerId, getText, filename, extra = {}) {
 const resultActionsHtml = (extra = '') => `<div class="result-actions">${extra}<button type="button" class="btn btn--quiet btn--sm" data-act="copy">결과 복사</button><button type="button" class="btn btn--quiet btn--sm" data-act="download">텍스트로 저장</button><button type="button" class="btn btn--quiet btn--sm" data-act="print">인쇄</button></div>`;
 
 let lastEval = null;
-let lastReview = null;
 
 // ===== 기능 1: 유사 과제 검색 =====
 const SEARCH_PAGE_SIZE = 20;
@@ -588,9 +584,16 @@ function showUploadState(which) {
   uploadFileInfo.classList.toggle('hidden', which !== 'done');
   uploadLoading.classList.toggle('hidden', which !== 'loading');
 }
-function uploadError(msg) {
-  $('reviewResult').innerHTML = stateHtml({ kind: 'error', title: '파일을 읽지 못했습니다', body: `<p>${escapeHtml(msg)}</p>`, actions: '<button type="button" class="btn btn--secondary btn--sm" data-act="pick-file">다른 파일 선택</button>' });
+// 업로드 안내는 검토 결과와 따로 둔다(진행 중인 결과를 덮지 않게)
+function uploadNote(kind, html) {
+  const $n = $('uploadNote');
+  $n.className = `notice notice--${kind}`;
+  $n.innerHTML = html;
 }
+function uploadError(msg) {
+  uploadNote('error', `<p><strong>파일을 읽지 못했습니다.</strong> ${escapeHtml(msg)}</p><div class="notice__actions"><button type="button" class="btn btn--secondary btn--sm" id="uploadPick">다른 파일 선택</button></div>`);
+}
+$('uploadNote').addEventListener('click', (e) => { if (e.target.id === 'uploadPick') fileInput.click(); });
 $('uploadTrigger').addEventListener('click', () => fileInput.click());
 uploadArea.addEventListener('click', (e) => { if (e.target === uploadArea) fileInput.click(); });
 uploadArea.addEventListener('dragover', (e) => { e.preventDefault(); uploadArea.classList.add('dragover'); });
@@ -607,6 +610,7 @@ $('uploadRemove').addEventListener('click', () => {
   // 업로드로 채운 내용을 그대로 두었을 때만 비운다(사용자가 고친 내용은 보존)
   if (uploadedText != null && $('reviewContent').value === uploadedText) { $('reviewContent').value = ''; $('reviewContent').dispatchEvent(new Event('input')); }
   uploadedText = null;
+  $('uploadNote').classList.add('hidden');
   showUploadState('idle');
   $('uploadTrigger').focus();
 });
@@ -620,6 +624,7 @@ async function handleFileUpload(file) {
     return;
   }
   if (file.size > 10 * 1024 * 1024) { uploadError('파일이 10 MB보다 큽니다. 내용을 나누거나 용량을 줄여서 올려 주세요.'); fileInput.value = ''; return; }
+  $('uploadNote').classList.add('hidden');
   showUploadState('loading');
   const formData = new FormData();
   formData.append('file', file);
@@ -632,114 +637,13 @@ async function handleFileUpload(file) {
   }
   $('reviewContent').value = data.text;
   $('reviewContent').dispatchEvent(new Event('input'));
-  uploadedText = data.text;
+  uploadedText = $('reviewContent').value; // 입력창은 줄바꿈을 \n으로 바꾼다
   uploadFileName.textContent = `${file.name} · ${nf.format(data.length)}자 읽음`;
   showUploadState('done');
-  if ($('reviewResult').querySelector('.state--error')) $('reviewResult').innerHTML = '';
+  if (data.truncated) uploadNote('warn', `전체 ${nf.format(data.totalLength)}자 중 앞 ${nf.format(data.length)}자만 읽었습니다. 나머지는 따로 나누어 검토해 주세요.`);
 }
 
-// ===== 기능 3: 신청서 평가·수정 =====
-function renderReview(d, original) {
-  const revised = d.revisedContent || '';
-  const ops = typeof diffWords === 'function' ? diffWords(original, revised) : null;
-  // 화면마다 보이는 조각만 남기고, 공백만 사이에 둔 같은 종류의 변경은 하나로 묶는다(스크린리더 표시가 단어마다 끊기지 않게)
-  const view = (keep) => {
-    const vis = (ops || []).filter((o) => o.type === 'eq' || keep[o.type]);
-    const out = [];
-    for (let k = 0; k < vis.length; k++) {
-      const o = vis[k];
-      const last = out[out.length - 1];
-      if (o.type === 'eq' && !o.text.trim() && last && last.type !== 'eq' && vis[k + 1] && vis[k + 1].type === last.type) { last.text += o.text; continue; }
-      if (last && last.type === o.type) last.text += o.text; else out.push({ type: o.type, text: o.text });
-    }
-    return out;
-  };
-  const side = (o, keep) => {
-    const t = escapeHtml(o.text);
-    if (o.type === 'eq') return t;
-    if (o.type === 'del' && keep.del) return `<del class="diff-del"><span class="sr-only">[삭제 시작]</span>${t}<span class="sr-only">[삭제 끝]</span></del>`;
-    if (o.type === 'add' && keep.add) return `<ins class="diff-add"><span class="sr-only">[추가 시작]</span>${t}<span class="sr-only">[추가 끝]</span></ins>`;
-    return '';
-  };
-  const render = (keep, fallback) => (ops ? view(keep).map((o) => side(o, keep)).join('') : escapeHtml(fallback));
-  const origHtml = render({ del: true }, original);
-  const revHtml = render({ add: true }, revised);
-  const mergedHtml = render({ del: true, add: true }, revised);
-  // 바뀐 곳 = 공백만 사이에 둔 연속 변경을 하나로 묶은 덩어리 수
-  let hunks = 0, adds = 0, dels = 0, cur = null;
-  for (const o of ops || []) {
-    if (o.type === 'eq') { if (o.text.trim()) cur = null; continue; }
-    if (!o.text.trim()) continue;
-    if (!cur) { cur = { add: false, del: false }; hunks++; }
-    if (o.type === 'add' && !cur.add) { cur.add = true; adds++; }
-    if (o.type === 'del' && !cur.del) { cur.del = true; dels++; }
-  }
-  return `
-    <div class="rhead"><h3 id="reviewResultTitle" tabindex="-1">검토 결과</h3>${resultActionsHtml()}</div>
-    <section class="rsec sw" aria-label="강점과 약점">
-      <div class="sw__col sw__col--good"><h4>강점</h4><ul>${(d.strengths || []).map((s) => `<li>${escapeHtml(s)}</li>`).join('')}</ul></div>
-      <div class="sw__col sw__col--bad"><h4>보완할 점</h4><ul>${(d.weaknesses || []).map((s) => `<li>${escapeHtml(s)}</li>`).join('')}</ul></div>
-    </section>
-    ${d.overallComment ? `<section class="rsec"><h4 class="rsec__title">종합 의견</h4><p class="prose">${escapeHtml(d.overallComment)}</p></section>` : ''}
-    <section class="rsec compare" aria-labelledby="cmpTitle">
-      <div class="compare__bar">
-        <div>
-          <h4 class="rsec__title" id="cmpTitle" style="margin-bottom:var(--s1)">원문과 수정 제안 비교</h4>
-          <p class="compare__legend"><span>바뀐 곳 ${hunks}곳</span><span><ins>추가</ins> ${adds}곳</span><span><del>삭제</del> ${dels}곳</span></p>
-        </div>
-        <div class="result-actions">
-          <button type="button" class="btn btn--primary btn--sm" data-act="copy-revised">수정본 전체 복사</button>
-          <button type="button" class="btn btn--secondary btn--sm" data-act="reeval">수정본으로 평가하기</button>
-        </div>
-      </div>
-      <div class="compare__views" role="group" aria-label="보기 방식">
-        <button type="button" data-view="merged" aria-pressed="true">변경 표시</button>
-        <button type="button" data-view="rev" aria-pressed="false">수정본</button>
-        <button type="button" data-view="orig" aria-pressed="false">원문</button>
-      </div>
-      <div class="compare__cols" data-view="merged" style="margin-top:var(--s3)">
-        <div class="compare__col compare__col--orig"><header><h4>원문</h4></header><pre class="diff-pre">${origHtml}</pre></div>
-        <div class="compare__col compare__col--rev"><header><h4>수정 제안</h4><span class="field-hint">복사하면 표시 없이 수정본만 복사됩니다</span></header><pre class="diff-pre">${revHtml}</pre></div>
-        <div class="compare__col compare__col--merged"><header><h4>변경 표시</h4></header><pre class="diff-pre">${mergedHtml}</pre></div>
-      </div>
-    </section>
-    <p class="field-hint">AI 참고 결과이며 공식 평가가 아닙니다. 제출 전에 사실관계와 수치를 직접 확인하세요.</p>`;
-}
-
-let lastReviewOriginal = '';
-async function submitReview({ forceCloud = false } = {}) {
-  const ta = $('reviewContent');
-  const $result = $('reviewResult');
-  if (!requireText(ta, $result, '신청서 내용을 입력하거나 파일을 올려 주세요')) return;
-  if (forceCloud) $('reviewAllowCloud').checked = true;
-  const content = ta.value.trim();
-  const r = await runAI({
-    url: '/api/review', content, allowCloud: $('reviewAllowCloud').checked, btn: $('reviewBtn'), busyLabel: '검토 중…',
-    $result, waitLabel: '신청서를 검토하고 수정안을 쓰고 있습니다…', slowText: '수정본까지 작성하느라 시간이 걸립니다. 운영자 AI 서버가 바쁘면 1분 가까이 걸릴 수 있습니다.',
-  });
-  if (r.cancelled) { $result.innerHTML = stateHtml({ title: '검토 요청을 취소했습니다', body: '입력한 내용은 그대로 남아 있습니다.' }); return; }
-  if (!r.ok) { $result.innerHTML = aiErrorHtml(r.data, r.status, 'review-retry'); return; }
-  checkDemo(r.data);
-  lastReview = r.data;
-  lastReviewOriginal = content;
-  $result.innerHTML = renderReview(r.data, content);
-  $('reviewResultTitle').focus({ preventScroll: true });
-  $result.scrollIntoView({ block: 'start', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-}
-$('reviewForm').addEventListener('submit', (e) => { e.preventDefault(); submitReview(); });
-wireResultActions('reviewResult', () => (lastReview ? formatReviewText(lastReview) : ''), '신청서검토.txt', {
-  'review-retry': (btn) => submitReview({ forceCloud: btn.dataset.cloud === '1' }),
-  'copy-revised': (btn) => { if (lastReview) copyText(btn, lastReview.revisedContent || '', '수정본을 복사했습니다'); },
-  reeval: () => { if (lastReview) sendToEvaluate(lastReview.revisedContent || '', '신청서 수정본'); },
-  'pick-file': () => fileInput.click(),
-});
-$('reviewResult').addEventListener('click', (e) => {
-  const v = e.target.closest('.compare__views button');
-  if (!v) return;
-  const cols = $('reviewResult').querySelector('.compare__cols');
-  cols.dataset.view = v.dataset.view;
-  $('reviewResult').querySelectorAll('.compare__views button').forEach((b) => b.setAttribute('aria-pressed', b === v ? 'true' : 'false'));
-});
+// ===== 기능 3: 신청서 평가·수정 → review.js =====
 
 // ===== 홈: 공모 공고 띠 (GET /api/announcements, 데이터는 IRIS 공개 목록) =====
 const REDUCED_MOTION = window.matchMedia('(prefers-reduced-motion: reduce)');

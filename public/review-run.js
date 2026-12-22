@@ -20,6 +20,7 @@
       summary: null,
       summaryStatus: 'none', // none | done | failed | stale(새로 끝난 구간이 반영되지 않음)
       summaryParts: 0,
+      summaryError: null, // 마지막 종합 요청이 실패한 이유
       active: null, // 처리 중인 구간 번호 또는 'summary'
       wait: null, // 한도 대기 중이면 기다리는 초
       stop: null, // consent | failures | rate | cancelled
@@ -73,6 +74,7 @@
     if (!done.length) return run;
     run.stop = null;
     run.stopData = null;
+    run.summaryError = null;
     run.active = 'summary';
     deps.onChange(run);
     const sections = S.summarySections(done.map(({ result }) => ({ gist: result.gist, strengths: result.strengths, weaknesses: result.weaknesses })));
@@ -82,6 +84,7 @@
       run.stop = r.stop;
       run.stopData = r.data || null;
     } else if (r.stop || r.failed) {
+      run.summaryError = (r.data && r.data.error) || '종합 의견을 만들지 못했습니다.';
       if (!run.summary) run.summaryStatus = 'failed';
     } else {
       run.summary = r.data;

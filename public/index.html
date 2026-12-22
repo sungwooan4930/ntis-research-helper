@@ -18,7 +18,7 @@
   </script>
   <title>NTIS 국가R&D 과제 검색 · AI 평가 · 신청서 검토 도우미</title>
   <link rel="preload" href="/fonts/PretendardVariable.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="/style.css?v=20261215i" />
+  <link rel="stylesheet" href="/style.css?v=20261222a" />
 
   <!-- Google AdSense -->
   <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-2561714903615592"
@@ -198,7 +198,7 @@
       <div class="work work--wide">
         <div class="work__intro">
           <h2 class="page-title">신청서 평가·수정</h2>
-          <p class="page-lead">신청서를 올리거나 붙여 넣으면 강점과 약점을 정리하고, 원문과 수정 제안을 나란히 비교해 드립니다.</p>
+          <p class="page-lead">신청서를 올리거나 붙여 넣으면 강점과 보완할 점을 정리하고, 고칠 문단만 골라 제안합니다. 나머지 문단은 원문 그대로 남습니다.</p>
         </div>
 
         <form class="work__form" id="reviewForm" novalidate>
@@ -216,6 +216,8 @@
               <p class="upload__title"><span class="spinner" aria-hidden="true"></span> 파일에서 글자를 읽고 있습니다…</p>
             </div>
           </div>
+
+          <div id="uploadNote" class="notice hidden" role="status"></div>
 
           <div class="field">
             <div class="field__head">
@@ -235,11 +237,11 @@
 
           <div class="form-actions">
             <button id="reviewBtn" class="btn btn--primary" type="submit">검토 요청</button>
-            <span class="form-actions__hint">보통 15–40초 걸립니다.</span>
+            <span class="form-actions__hint">글이 길면 나누어 검토하므로 몇 분 걸릴 수 있습니다.</span>
           </div>
         </form>
 
-        <div id="reviewResult" class="result result--work" aria-live="polite"></div>
+        <div id="reviewResult" class="result result--work"></div>
       </div>
     </section>
   </main>
@@ -259,8 +261,11 @@
     </div>
   </footer>
 
-  <script src="/ann.js?v=20261215i"></script>
-  <script src="/diff.js?v=20261215i"></script>
-  <script src="/app.js?v=20261215i"></script>
+  <script src="/ann.js?v=20261222a"></script>
+  <script src="/diff.js?v=20261222a"></script>
+  <script src="/segments.js?v=20261222a"></script>
+  <script src="/review-run.js?v=20261222a"></script>
+  <script src="/app.js?v=20261222a"></script>
+  <script src="/review.js?v=20261222a"></script>
 </body>
 </html>

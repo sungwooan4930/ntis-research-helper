@@ -179,9 +179,9 @@ test('run: 종합 뒤에 구간을 다시 시도하면 종합은 낡은 것으�
   await R.advance(run, { ...h.deps, only: 2 });
   assert.deepStrictEqual([h.trail(), run.summaryStatus, run.summary], [[2], 'stale', SUMMARY]);
   await R.summarize(run, harness([err(503)]).deps);
-  assert.deepStrictEqual([run.summaryStatus, run.summary], ['stale', SUMMARY]);
+  assert.deepStrictEqual([run.summaryStatus, run.summary, run.summaryError], ['stale', SUMMARY, 'E503']);
   await R.summarize(run, harness().deps);
-  assert.deepStrictEqual([run.summaryStatus, run.summaryParts], ['done', 3]);
+  assert.deepStrictEqual([run.summaryStatus, run.summaryParts, run.summaryError], ['done', 3, null]);
 });
 
 test('run: 하나뿐인 구간이 실패하면 종합하지 않는다', async () => {

@@ -9,9 +9,12 @@
 // 시나리오(검증용):
 //   검색어에 "없음" → 0건, "오류" → 503, "지연" → 6초 지연, 그 외 → 합성 47건(20건씩 페이지)
 //   평가·검토·키워드 입력에 "#오류" → 503(외부 AI 동의 안내 포함), "#지연" → 8초 지연, "#형식" → 502
+//   검토에서 문단에 넣으면 그 구간만: "#구간오류" → 502 두 번 뒤 성공, "#한도" → 5초 대기 429 한 번, "#긴한도" → 10분 대기 429,
+//     "#동의" → 외부 AI 동의 전까지 503, "#누락" → 숫자가 빠진 제안
 //   공모 공고: 합성 데이터(IRIS 요청 없음). MOCK_ANN=empty|error|slow|stale 로 상태 전환
 //     (slow = 3초 지연, stale = 9시간 전 갱신 + stale)
 process.env.RATE_LIMIT_AI_HEAVY = process.env.RATE_LIMIT_AI_HEAVY || '1000';
+process.env.RATE_LIMIT_REVIEW = process.env.RATE_LIMIT_REVIEW || '1000';
 process.env.RATE_LIMIT_KEYWORDS = process.env.RATE_LIMIT_KEYWORDS || '1000';
 process.env.RATE_LIMIT_SEARCH = process.env.RATE_LIMIT_SEARCH || '1000';
 
@@ -19,6 +22,7 @@ const path = require('node:path');
 const express = require('express');
 const { createApp } = require('../server');
 const { AIError } = require('../lib/ai/errors');
+const { TASKS } = require('../lib/ai/tasks');
 const iris = require('../lib/iris');
 
 const argPort = process.argv.indexOf('--port');
@@ -93,17 +97,31 @@ function evaluation(text) {
   };
 }
 
+// 모델 입력의 [문단 N] 표시를 읽어 앞의 두세 문단에 제안을 만든다
 function review(text) {
-  const revised = String(text)
-    .replace(/개발한다\./g, '개발하고, 2년 차까지 공개 데이터셋에서 정확도 90% 이상을 달성한다.')
-    .replace(/높인다\./g, '높이며, 영상의학과 전문의 판독과 비교해 민감도·특이도를 검증한다.')
-    .replace(/연구비 ([^,.]+), 기간 ([^.]+)\./g, '총 연구비 $1(연차별 집행 계획 별첨), 연구 기간 $2.')
-    + '\n\n[추가] 개인정보 보호를 위해 모든 영상은 비식별화 후 기관 내 서버에서만 처리하며, 외부 반출하지 않는다.';
+  const paras = [...text.matchAll(/^\[문단 (\d+)\] ([\s\S]*?)(?=\n\n\[문단 \d+\] |$(?![\s\S]))/gm)].map((m) => ({ id: Number(m[1]), text: m[2] }));
+  const edits = [];
+  for (const p of paras) {
+    if (p.text.includes('#누락')) edits.push({ id: p.id, reason: '설명이 모호합니다', revised: p.text.replace(/\d+/g, '일정') });
+    else if (/높인다|개발한다/.test(p.text)) {
+      edits.push({ id: p.id, reason: '목표에 측정 기준이 없습니다', revised: p.text.replace(/개발한다/, '개발하고 공개 데이터로 검증한다').replace(/높인다/, '[목표 수치 입력]까지 높인다') });
+    }
+    if (edits.length === 3) break;
+  }
   return {
-    strengths: ['연구 대상과 활용 분야가 분명합니다', '딥러닝 적용 범위가 구체적입니다', '연구 기간과 규모가 제시되어 있습니다'],
-    weaknesses: ['정량 목표가 없습니다', '검증 방법과 비교 기준이 빠져 있습니다', '데이터 확보와 개인정보 처리 계획이 없습니다'],
-    overallComment: '핵심 아이디어는 명확하지만 평가자가 성과를 판단할 정량 목표와 검증 계획이 부족합니다. 아래 수정 제안은 목표·검증·윤리 항목을 보강한 예시입니다.',
-    revisedContent: revised,
+    gist: `"${firstSentence(paras[0] && paras[0].text).replace(/#/g, '')}"로 시작하는 구간입니다.`,
+    strengths: ['연구 대상과 활용 분야가 분명합니다'],
+    weaknesses: ['정량 목표가 보이지 않습니다', `${paras[0] && paras[0].id}번 문단부터의 검증 방법을 더 자세히 적어야 합니다`],
+    edits,
+  };
+}
+
+function reviewSummary(text) {
+  const n = (text.match(/^\[구간 /gm) || []).length;
+  return {
+    strengths: ['연구 대상과 활용 분야가 분명합니다'],
+    weaknesses: ['정량 목표가 보이지 않습니다', '검증 방법과 비교 기준이 확인되지 않습니다'],
+    overallComment: `${n}개 구간을 합친 합성 의견입니다. 정량 목표와 검증 계획부터 보강하세요.`,
   };
 }
 
@@ -113,21 +131,27 @@ function keywords(text) {
   return base;
 }
 
+const seen = new Map();
 const mockOrchestrator = {
   async run({ task, text, allowCloud, signal }) {
     const t = String(text || '');
-    // 실제 오케스트레이터와 같은 입력 한도(lib/ai/tasks.js) → 서버가 413으로 매핑
-    const LIMITS = { evaluation: 15000, review: 20000, keywords: 3000 };
+    // 실제 오케스트레이터와 같은 입력 한도 → 서버가 413으로 매핑
+    const limit = TASKS[task].maxInputChars;
     const n = [...t].length;
-    if (n > LIMITS[task]) throw new AIError('INPUT_TOO_LONG', `입력은 최대 ${LIMITS[task].toLocaleString('en-US')}자까지 분석할 수 있습니다. (현재 ${n.toLocaleString('en-US')}자)`, { limit: LIMITS[task] });
+    if (n > limit) throw new AIError('INPUT_TOO_LONG', `입력은 최대 ${limit.toLocaleString('en-US')}자까지 분석할 수 있습니다. (현재 ${n.toLocaleString('en-US')}자)`, { limit });
     if (t.includes('#지연')) await sleep(8000, signal); else await sleep(task === 'keywords' ? 500 : 1400, signal);
-    if (t.includes('#오류')) {
+    if (t.includes('#오류') || (t.includes('#동의') && !allowCloud)) {
       const err = new AIError('ALL_FAILED', 'mock: local off');
       if (!allowCloud) err.cloudConsentAvailable = true;
       throw err;
     }
-    if (t.includes('#형식')) throw new AIError('INVALID_OUTPUT', 'mock: invalid');
-    const result = task === 'evaluation' ? evaluation(t) : task === 'review' ? review(t) : { keywords: keywords(t) };
+    // 같은 입력의 몇 번째 요청인지(한도·구간 오류는 처음에만 실패한다)
+    const nth = (seen.get(t) || 0) + 1;
+    seen.set(t, nth);
+    if (t.includes('#긴한도')) throw new AIError('ALL_FAILED', 'mock: daily limit', { retryAfterMs: 600000 });
+    if (t.includes('#한도') && nth === 1) throw new AIError('ALL_FAILED', 'mock: rate limited', { retryAfterMs: 5000 });
+    if (t.includes('#형식') || (t.includes('#구간오류') && nth <= 2)) throw new AIError('INVALID_OUTPUT', 'mock: invalid');
+    const result = { evaluation, review, review_summary: reviewSummary, keywords: (x) => ({ keywords: keywords(x) }) }[task](t);
     return { result, meta: { provider: 'local', model: 'mock', fallback: false, warnings: [] } };
   },
   status() { return { providers: { local: { enabled: true } } }; },
