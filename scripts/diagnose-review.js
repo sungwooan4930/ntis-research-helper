@@ -12,6 +12,7 @@ const path = require('node:path');
 const { buildRequestBody } = require('../local-gateway/inference');
 const { validateOutput } = require('../lib/ai/validator');
 const { TASKS } = require('../lib/ai/tasks');
+const { sampleReviewText } = require('../lib/review');
 const { parseCliArgs, loadRunContext, tsStamp, writeJsonAtomic } = require('../deploy/lib/run-context');
 
 const { args: posArgs, flags } = parseCliArgs(process.argv.slice(2));
@@ -39,7 +40,7 @@ function shape(obj) {
 }
 
 async function one(text, i) {
-  const body = buildRequestBody(task, text, { modelAlias: 'ntis-local-qwen4' });
+  const body = buildRequestBody(task, task === 'review' ? sampleReviewText(text) : text, { modelAlias: 'ntis-local-qwen4' });
   const m = /^pp(-?[\d.]+)$/.exec(variant);
   if (m) body.presence_penalty = Number(m[1]);
   const t0 = performance.now();

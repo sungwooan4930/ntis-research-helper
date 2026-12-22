@@ -6,7 +6,7 @@ NTIS Open API와 AI(개인 PC 로컬 LLM + 무료 클라우드 폴백)를 활용
 
 1. **유사 과제 검색** - NTIS에 등록된 국가R&D 과제를 키워드로 검색 (AI 키워드 추천 포함)
 2. **과제 평가** - AI가 연구과제 내용을 항목별로 평가하고 개선점 제안
-3. **신청서 평가·수정** - AI가 신청서의 강점/약점을 분석하고 수정본 제안
+3. **신청서 평가·수정** - AI가 강점과 보완할 점을 정리하고 고칠 문단만 제안. 문단마다 적용·되돌리기, 나머지는 원문 그대로(최대 20,000자)
 
 ## AI 구성
 
@@ -130,4 +130,4 @@ MIT
 - `public/privacy.html`의 문의 이메일 placeholder를 실제 주소로 교체.
 
 ### Rate limit
-- 기본(IP별, 분당): 평가·검토 3회(`RATE_LIMIT_AI_HEAVY`), 키워드 10회(`RATE_LIMIT_KEYWORDS`), 검색 30회(`RATE_LIMIT_SEARCH`).
+- 기본(IP별, 분당): 평가 3회(`RATE_LIMIT_AI_HEAVY`), 신청서 검토 10회(`RATE_LIMIT_REVIEW`, 긴 신청서는 5,000자 구간마다 1회 + 종합 1회), 키워드 10회(`RATE_LIMIT_KEYWORDS`), 검색 30회(`RATE_LIMIT_SEARCH`).

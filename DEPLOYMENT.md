@@ -67,7 +67,8 @@
 | `AI_TOTAL_TIMEOUT_MS` | `90000` | | 요청 하나의 전체 한도. 측정으로 65000에서 상향(로컬 검토 55초 + 큐 대기 10초 + 폴백 여유) |
 | `GEMINI_ENABLED` | `false` | | Gemini 무료 API는 약관상 기밀 입력 금지라 운영 체인에서 제외. 켜지 않는다 |
 | `LOG_REQUEST_BODY` / `LOG_RESPONSE_BODY` | `false` | | 항상 `false`. 본문 로그 기능 자체가 없고 명시용 |
-| `RATE_LIMIT_AI_HEAVY` | `3` | | 평가·검토 분당 IP별. **운영 동작 변경:** `3006c0a`의 `RATE_LIMIT_LLM`(기본 10, 평가·검토·키워드 공통)을 대신한다(`RATE_LIMIT_LLM`은 더 읽지 않음). 같은 공인 IP 뒤의 사용자(학교·기관 NAT)는 **합쳐서** 분당 3건이다. 환경변수로 바꿀 수 있다: 부족하면 이 값을 올린다(예: `10`). `render.yaml`에 값이 고정되어 있으므로 Blueprint로 관리되는 서비스는 `render.yaml`을 고치고, 아니면 대시보드에서 바꾼다 |
+| `RATE_LIMIT_REVIEW` | `10` | | 신청서 검토 분당 IP별(구간 요청과 종합 요청 합산). 긴 신청서 한 건이 최대 11회를 쓰며, 넘으면 화면이 기다렸다 이어서 보낸다 |
+| `RATE_LIMIT_AI_HEAVY` | `3` | | 평가 분당 IP별. **운영 동작 변경:** `3006c0a`의 `RATE_LIMIT_LLM`(기본 10, 평가·검토·키워드 공통)을 대신한다(`RATE_LIMIT_LLM`은 더 읽지 않음). 같은 공인 IP 뒤의 사용자(학교·기관 NAT)는 **합쳐서** 분당 3건이다. 환경변수로 바꿀 수 있다: 부족하면 이 값을 올린다(예: `10`). `render.yaml`에 값이 고정되어 있으므로 Blueprint로 관리되는 서비스는 `render.yaml`을 고치고, 아니면 대시보드에서 바꾼다 |
 | `RATE_LIMIT_KEYWORDS` | `10` | | 키워드 분당 IP별 |
 | `RATE_LIMIT_SEARCH` | (코드 기본 30) | | 검색 분당 IP별. `render.yaml`에는 없음 |
 | `NTIS_ALLOWED_IPS` | (대시보드, 선택) | | NTIS에 등록한 서버 IP(쉼표 구분). 설정하면 서버 시작 로그(`[startup] outbound IP`)의 나가는 IP가 목록에 없을 때 경고한다. 비워 두면 IP만 남긴다. NTIS는 IP를 최대 30개, 단일 주소로만 받는다(범위 불가) |

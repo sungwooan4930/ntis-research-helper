@@ -12,7 +12,7 @@ const { outputRowValid } = require('../deploy/lib/output-valid');
 // 포트·키(secretsDir)·로그 경로는 모두 설정에서 읽는다. 합성 문서(test/fixtures/proposals)만 사용한다.
 // 응답 본문·문서 원문·키·인증 헤더는 출력·저장하지 않고 숫자/코드만 기록한다.
 // 전제: 스택이 이미 실행 중(deploy/windows/05-start.ps1). 이 스크립트는 자신이 띄운 server.js 자식만 PID로 종료한다.
-// 테스트용 자식 프로세스 환경에서만 RATE_LIMIT_AI_HEAVY/RATE_LIMIT_KEYWORDS를 올린다(.env는 건드리지 않음).
+// 테스트용 자식 프로세스 환경에서만 RATE_LIMIT_AI_HEAVY/RATE_LIMIT_REVIEW/RATE_LIMIT_KEYWORDS를 올린다(.env는 건드리지 않음).
 //
 // suite 결과 JSON (test-results.json; Task 11 터널 게이트가 소비):
 //   schemaVersion: 1
@@ -46,6 +46,8 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawn, execFile } = require('node:child_process');
 const { TASKS } = require('../lib/ai/tasks');
+const { sampleReviewText } = require('../lib/review');
+const { split } = require('../public/segments');
 const { validateOutput } = require('../lib/ai/validator');
 const { cloudFallbackVerdict } = require('../deploy/lib/cloud-verdict');
 const { parseCliArgs, loadRunContext, tsStamp, writeJsonAtomic } = require('../deploy/lib/run-context');
@@ -136,6 +138,7 @@ async function startServer(name, envOverrides = {}) {
     PORT: String(port),
     ADMIN_TOKEN: crypto.randomBytes(16).toString('hex'),
     RATE_LIMIT_AI_HEAVY: '100000', // 테스트 전용(자식 환경에만)
+    RATE_LIMIT_REVIEW: '100000',
     RATE_LIMIT_KEYWORDS: '100000',
     // 로컬 공급자는 항상 설정의 Gateway(포트·키)를 가리킨다(.env 값 무시)
     LOCAL_ENABLED: 'true',
@@ -175,12 +178,13 @@ function metaEvents(srv) {
 }
 const eventFor = (srv, requestId) => metaEvents(srv).find((e) => e.requestId === requestId);
 
-const ENDPOINT = { evaluation: ['/api/evaluate', 'content'], review: ['/api/review', 'content'], keywords: ['/api/search-assist', 'description'] };
+const ENDPOINT = { evaluation: ['/api/evaluate', 'content'], review: ['/api/review'], keywords: ['/api/search-assist', 'description'] };
 
 // 응답 본문은 호출자에게만 반환(저장·출력 금지)
 async function callAI(srv, task, text, { allowCloud, timeoutMs = 120000, signal } = {}) {
   const [route, field] = ENDPOINT[task];
-  const body = { [field]: text };
+  // 합성 문서는 짧아 한 구간이다. 화면과 같은 형식으로 보낸다.
+  const body = task === 'review' ? { paragraphs: split(text).paragraphs, part: 1, parts: 1 } : { [field]: text };
   if (allowCloud !== undefined) body.allowCloud = allowCloud;
   const t0 = performance.now();
   const r = { task };
@@ -338,10 +342,10 @@ async function scnInputLimit() {
     const big = (n) => fixtures[0].repeat(Math.ceil(n / fixtures[0].length)).slice(0, n);
     const ev = {};
     ev.serverEvaluation15001 = (await callAI(srv, 'evaluation', big(15001))).status;
-    ev.serverReview20001 = (await callAI(srv, 'review', big(20001))).status;
+    ev.serverReview6000 = (await callAI(srv, 'review', big(6000))).status; // 구간 한도 5,000자
     ev.serverKeywords3001 = (await callAI(srv, 'keywords', big(3001))).status;
     ev.gatewayEvaluation15001 = (await gw('/v1/tasks', { body: gwBody({ input: { text: big(15001) } }) })).status;
-    ev.gatewayReview20001 = (await gw('/v1/tasks', { body: gwBody({ task: 'review', input: { text: big(20001) } }) })).status;
+    ev.gatewayReview6501 = (await gw('/v1/tasks', { body: gwBody({ task: 'review', input: { text: big(6501) } }) })).status;
     ev.gatewayBody300kb = (await gw('/v1/tasks', { body: gwBody({ input: { text: 'a'.repeat(300 * 1024) } }) })).status;
     const events = metaEvents(srv);
     ev.serverLogProvidersOn413 = [...new Set(events.filter((e) => e.errorCode === 'INPUT_TOO_LONG').map((e) => e.provider || 'none'))];
@@ -380,7 +384,7 @@ async function scnAbort() {
   const off = fileSize(GW_OUT_LOG);
   const rid = `e2e-abort-${Date.now()}`;
   const ac = new AbortController();
-  const p = gw('/v1/tasks', { body: gwBody({ requestId: rid, task: 'review', input: { text: fixtures[3] } }), signal: ac.signal });
+  const p = gw('/v1/tasks', { body: gwBody({ requestId: rid, task: 'review', input: { text: sampleReviewText(fixtures[3]) } }), signal: ac.signal });
   await sleep(4000);
   const busyBefore = (await slots()).busy;
   const t0 = performance.now(); ac.abort(); await p;
@@ -522,7 +526,7 @@ async function runQ1(srv, idxs) {
       if (r.status === 200) {
         row.schemaOk = schemaOk(task, r.json);
         row.han = hasHan(r.json);
-        if (task === 'review') row.revisedChars = len(r.json.revisedContent);
+        if (task === 'review') row.edits = r.json.edits.length;
         if (task === 'evaluation') { row.total = r.json.totalScore; row.suggestions = (r.json.suggestions || []).length; }
         if (task === 'review') { row.strengths = r.json.strengths.length; row.weaknesses = r.json.weaknesses.length; }
       } else {
@@ -550,11 +554,8 @@ async function runQ1(srv, idxs) {
       latencyMs: stat(okRows.map((r) => r.ms)),
     };
     if (task === 'review') {
-      const lens = okRows.map((r) => r.revisedChars);
-      sum.revisedChars = stat(lens);
-      sum.revisedIn1000to1500 = lens.filter((n) => n >= 1000 && n <= 1500).length;
-      sum.revisedBelow1000 = lens.filter((n) => n < 1000).length;
-      sum.revisedAbove1500 = lens.filter((n) => n > 1500).length;
+      sum.edits = stat(okRows.map((r) => r.edits));
+      sum.noEdits = okRows.filter((r) => r.edits === 0).length;
     } else {
       sum.totalScore = stat(okRows.map((r) => r.total));
     }

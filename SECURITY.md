@@ -74,10 +74,10 @@ Render 백엔드 (server.js, lib/ai 오케스트레이터)
 | 네트워크 | Gateway는 `127.0.0.1`에만 바인딩(다른 HOST면 시작 거부). 외부 공개는 Cloudflare Tunnel + Access만 |
 | 인증 | Gateway는 모든 추론 요청에 Bearer 키 필요(`/health`만 예외). 키 비교는 sha256 + `timingSafeEqual` |
 | 허용 API | `POST /v1/tasks`(task는 `evaluation`/`review`/`keywords`만), `GET /ready`, `GET /health`. 그 외 경로는 404. `model` 같은 임의 필드는 400 |
-| 입력 제한 | 평가 15,000자, 검토 20,000자, 키워드 3,000자 초과 시 413. 공급자 호출 없음 |
+| 입력 제한 | 평가 15,000자, 검토 한 구간 5,000자(신청서 전체 20,000자는 화면이 나눔), 종합 메모 6,000자, 키워드 3,000자 초과 시 413. 공급자 호출 없음 |
 | 인젝션 | 문서를 데이터로 감싸고 시스템 지침을 분리. 출력은 JSON 스키마(Ajv)로 검증. 시험에서 시스템 프롬프트 누출 0건 |
 | 동시성 | Gateway 동시 2, 대기열 4, 대기 10초 초과 시 429. Render 전역 동시 8 |
-| Rate limit | 평가·검토 분당 3, 키워드 분당 10, 검색 분당 30 (IP별) |
+| Rate limit | 평가 분당 3, 검토(구간+종합) 분당 10, 키워드 분당 10, 검색 분당 30 (IP별) |
 | 관리자 API | `ADMIN_TOKEN` 없으면 404, 있으면 Bearer 필요 |
 | 유료 차단 | 가격이 0이 아닌 OpenRouter 모델은 코드에서 비활성(`PAID_MODEL`) |
 

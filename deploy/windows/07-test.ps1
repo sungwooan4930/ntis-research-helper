@@ -38,7 +38,7 @@
       cloudFallback      -IncludeCloud only (null otherwise)
     skipped[]   { check, reason }
     scenarios[] { key, name, status pass|fail|unverified|skipped, evidence (numbers and codes only) }
-    quality     { quick, cases, evaluation{...revisedChars...}, review{...}, gate{ evaluation, review: {schemaOk,total,hanzi} }, combined (pooled, informational) }
+    quality     { quick, cases, evaluation{...}, review{...edits...}, gate{ evaluation, review: {schemaOk,total,hanzi} }, combined (pooled, informational) }
                 A failing -Quick result is a 6-sample smoke check (6/6 required), not a statistical verdict.
     loraGate    only with -WithLoraGate: { keep, reasons[], withLora{evaluation,review}, without{...}, quick, authoritative, applied? } | { skipped } | { inconclusive }
     error       only when the service could not be reached (checks gatewayAuth/unauthBlocked/outputValid = false)

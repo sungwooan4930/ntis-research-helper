@@ -28,6 +28,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn, execFile } = require('node:child_process');
 const { TASKS } = require('../lib/ai/tasks');
+const { sampleReviewText } = require('../lib/review');
 const { parseCliArgs, loadRunContext, tsStamp, writeJsonAtomic, capGatewayLevels } = require('../deploy/lib/run-context');
 const { validateOutput } = require('../lib/ai/validator');
 const { buildRequestBody } = require('../local-gateway/inference');
@@ -47,6 +48,7 @@ const overDeadline = () => Date.now() > DEADLINE;
 const FIXTURE_DIR = path.join(ROOT, 'test', 'fixtures', 'proposals');
 const fixtures = fs.readdirSync(FIXTURE_DIR).filter((f) => f.endsWith('.txt')).sort()
   .map((f) => fs.readFileSync(path.join(FIXTURE_DIR, f), 'utf8').trim());
+const inputFor = (task, text) => (task === 'review' ? sampleReviewText(text) : text); // 검토는 화면이 보내는 구간 형식으로
 if (!fixtures.length) throw new Error('fixtures 없음: make-synthetic-proposals.js 먼저 실행');
 
 const pct = (arr, p) => {
@@ -100,7 +102,7 @@ function oomSince(offset) {
 
 // ---------- 요청 ----------
 async function directRequest(task, text, signal) {
-  const body = { ...buildRequestBody(task, text, { modelAlias: MODEL_ALIAS }), stream: true, stream_options: { include_usage: true } };
+  const body = { ...buildRequestBody(task, inputFor(task, text), { modelAlias: MODEL_ALIAS }), stream: true, stream_options: { include_usage: true } };
   const t0 = performance.now();
   const r = { ok: false, valid: false, ttftMs: null, latencyMs: null, outTokens: null, tps: null };
   try {
@@ -156,7 +158,7 @@ async function gatewayRequest(task, text, id, gwKey) {
     const res = await fetch(`${GATEWAY}/v1/tasks`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${gwKey}` },
-      body: JSON.stringify({ requestId: id, task, input: { text }, schemaVersion: '1' }),
+      body: JSON.stringify({ requestId: id, task, input: { text: inputFor(task, text) }, schemaVersion: '1' }),
       signal: AbortSignal.timeout(120000),
     });
     r.status = res.status;

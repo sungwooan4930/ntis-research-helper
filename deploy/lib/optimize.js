@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const crypto = require('node:crypto');
 const path = require('node:path');
+const { sampleReviewText } = require('../../lib/review');
 
 // ---- policy constants (spec 5.3 / 5.5 / 5.10) ----
 const LOW_RAM_MIB = 2048;          // available RAM below this counts as a low sample
@@ -301,7 +302,7 @@ async function measure(o) {
     // Unmeasured warm-up evaluation (page-ins of a cold lazy-mmap model) inside the sampling window.
     warm = await gatewayCall(o.gatewayPort, key, 'evaluation', fx[2 % fx.length], o.requestTimeoutMs);
     ev = await gatewayCall(o.gatewayPort, key, 'evaluation', fx[0], o.requestTimeoutMs);
-    rv = await gatewayCall(o.gatewayPort, key, 'review', fx[1], o.requestTimeoutMs);
+    rv = await gatewayCall(o.gatewayPort, key, 'review', sampleReviewText(fx[1]), o.requestTimeoutMs);
   } finally {
     clearInterval(ramTimer);
     win = await sampler.stop();
