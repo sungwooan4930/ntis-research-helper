@@ -40,14 +40,30 @@ test('validator: error message does not echo model output', () => {
   try { validateOutput('evaluation', 'SECRET_MODEL_TEXT'); assert.fail(); }
   catch (e) { assert.ok(!e.message.includes('SECRET_MODEL_TEXT')); }
 });
-const rev = (n) => ({ strengths: ['s'], weaknesses: ['w'], overallComment: 'c', revisedContent: '가'.repeat(n) });
-test('validator: review revised length warnings', () => {
-  const a = validateOutput('review', rev(857));
-  assert.ok(a.data && a.warnings.includes('REVISED_LENGTH_OUT_OF_RANGE'));
-  assert.deepStrictEqual(validateOutput('review', rev(1200)).warnings, []);
-  assert.deepStrictEqual(validateOutput('review', rev(1000)).warnings, []);
-  assert.deepStrictEqual(validateOutput('review', rev(1500)).warnings, []);
-  assert.deepStrictEqual(validateOutput('review', rev(1501)).warnings, ['REVISED_LENGTH_OUT_OF_RANGE']);
+const edit = (id) => ({ id, reason: 'r', revised: '고친 글' });
+const rev = (o = {}) => ({ gist: 'g', strengths: ['s'], weaknesses: ['w'], edits: [edit(1)], ...o });
+test('validator: review lists longer than the limit are clipped, not rejected', () => {
+  const r = validateOutput('review', rev({ strengths: ['1', '2', '3', '4'], weaknesses: ['1', '2', '3', '4'], edits: [1, 2, 3, 4, 5, 6, 7].map(edit) }));
+  assert.deepStrictEqual(r.data.strengths, ['1', '2']);
+  assert.strictEqual(r.data.weaknesses.length, 3);
+  assert.deepStrictEqual(r.data.edits.map((e) => e.id), [1, 2, 3, 4, 5]);
+  assert.deepStrictEqual(r.warnings, []);
+});
+test('validator: review with nothing to fix is valid', () => {
+  assert.deepStrictEqual(validateOutput('review', rev({ strengths: [], weaknesses: [], edits: [] })).data.edits, []);
+});
+test('validator: malformed review → INVALID_OUTPUT', () => {
+  bad('review', rev({ edits: [{ ...edit(1), id: '1' }] }));
+  bad('review', rev({ edits: [{ id: 1, reason: 'r' }] }));
+  bad('review', rev({ gist: undefined }));
+  bad('review', rev({ edits: 'x' }));
+});
+test('validator: review_summary allows empty lists and clips long ones', () => {
+  const nine = Array.from({ length: 9 }, (_, i) => `${i}`);
+  assert.deepStrictEqual(validateOutput('review_summary', { strengths: [], weaknesses: [], overallComment: 'c' }).data.strengths, []);
+  const r = validateOutput('review_summary', { strengths: nine, weaknesses: nine, overallComment: 'c' }).data;
+  assert.deepStrictEqual([r.strengths.length, r.weaknesses.length], [5, 7]);
+  bad('review_summary', { strengths: [], weaknesses: [] });
 });
 test('validator: keywords normalized', () => {
   const r = validateOutput('keywords', { keywords: [' 딥러닝 ', '딥러닝', '', '의료영상\n분석', 'a'.repeat(31), '폐결절', 'x1', 'x2', 'x3'] });

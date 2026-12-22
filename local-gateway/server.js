@@ -36,7 +36,12 @@ const ERRORS = {
 
 const TOP_KEYS = new Set(['requestId', 'task', 'input', 'schemaVersion']);
 const INPUT_KEYS = new Set(['text']);
-const INPUT_LIMIT_ENV = { evaluation: 'MAX_EVALUATION_INPUT_CHARS', review: 'MAX_REVIEW_INPUT_CHARS', keywords: 'MAX_KEYWORD_INPUT_CHARS' };
+const INPUT_LIMIT_ENV = {
+  evaluation: 'MAX_EVALUATION_INPUT_CHARS',
+  review: 'MAX_REVIEW_INPUT_CHARS',
+  review_summary: 'MAX_REVIEW_SUMMARY_INPUT_CHARS',
+  keywords: 'MAX_KEYWORD_INPUT_CHARS',
+};
 
 function posInt(v, dflt) {
   if (v === undefined || v === null || String(v).trim() === '') return dflt;

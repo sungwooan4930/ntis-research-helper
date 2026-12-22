@@ -52,7 +52,7 @@ test('disabled 제외, privacyVerified 런타임 변경 즉시 반영', () => {
 
 test('LLM_PROVIDERS 호환으로 켜진 클라우드도 개인정보 미검증이면 평가·검토 cloud_allowed에서 제외, 키워드만', () => {
   const reg = buildRegistry(loadConfig({ LLM_PROVIDERS: 'groq,openrouter', GROQ_API_KEY: 'k2', OPENROUTER_API_KEY: 'k3' }));
-  for (const task of ['evaluation', 'review']) {
+  for (const task of ['evaluation', 'review', 'review_summary']) {
     assert.deepStrictEqual(ids(selectProviders(reg, { task, privacyMode: 'cloud_allowed' })), [], task);
     assert.deepStrictEqual(ids(selectProviders(reg, { task, privacyMode: 'local_only' })), [], task);
   }
@@ -61,4 +61,8 @@ test('LLM_PROVIDERS 호환으로 켜진 클라우드도 개인정보 미검증�
   const ver = buildRegistry(loadConfig({ LLM_PROVIDERS: 'groq,openrouter', GROQ_API_KEY: 'k2', OPENROUTER_API_KEY: 'k3', GROQ_PRIVACY_VERIFIED: 'true' }));
   assert.deepStrictEqual(ids(selectProviders(ver, { task: 'evaluation', privacyMode: 'cloud_allowed' })), ['groq']);
   assert.deepStrictEqual(ids(selectProviders(ver, { task: 'evaluation', privacyMode: 'local_only' })), []);
+  assert.strictEqual(privacyModeFor('review_summary', {}), 'local_only');
+  assert.strictEqual(privacyModeFor('review_summary', { allowCloud: true }), 'cloud_allowed');
+  assert.deepStrictEqual(ids(selectProviders(ver, { task: 'review_summary', privacyMode: 'cloud_allowed' })), ['groq']);
+  assert.deepStrictEqual(ids(selectProviders(ver, { task: 'review_summary', privacyMode: 'local_only' })), []);
 });

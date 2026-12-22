@@ -41,7 +41,7 @@ test('모두 설정되면 enabled, 로컬 privacyVerified true', () => {
     assert.strictEqual(d.enabled, true);
     assert.strictEqual(d.disabledReason, null);
     assert.ok(d.provider && typeof d.provider.generate === 'function');
-    assert.deepStrictEqual(d.capabilities, { evaluation: true, review: true, keywords: true });
+    assert.deepStrictEqual(d.capabilities, { evaluation: true, review: true, review_summary: true, keywords: true });
   }
   assert.strictEqual(byId(reg, 'local').privacyVerified, true);
   assert.strictEqual(byId(reg, 'groq').privacyVerified, false);

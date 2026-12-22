@@ -1,0 +1,10 @@
+{
+  "type": "object",
+  "properties": {
+    "strengths": { "type": "array", "maxItems": 5, "items": { "type": "string", "minLength": 1 } },
+    "weaknesses": { "type": "array", "maxItems": 7, "items": { "type": "string", "minLength": 1 } },
+    "overallComment": { "type": "string", "minLength": 1 }
+  },
+  "required": ["strengths", "weaknesses", "overallComment"],
+  "additionalProperties": false
+}

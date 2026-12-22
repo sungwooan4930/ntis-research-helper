@@ -506,9 +506,9 @@ test('gateway: over-context review → INPUT_TOO_LONG with limitChars, no comple
   llama.setProps(propsRes(8192));
   llama.setTokenize(() => tokensRes(9000)); // 스텁: 어떤 입력이든 9000토큰
   await withGateway({ llama }, async ({ base }) => {
-    const j = await expectError(await postTask(base, task('review', '가'.repeat(8000))), 413, 'INPUT_TOO_LONG');
+    const j = await expectError(await postTask(base, task('review', '가'.repeat(6000))), 413, 'INPUT_TOO_LONG');
     assert.strictEqual(typeof j.error.limitChars, 'number');
-    assert.ok(j.error.limitChars >= 0 && j.error.limitChars < 8000, String(j.error.limitChars));
+    assert.ok(j.error.limitChars >= 0 && j.error.limitChars < 6000, String(j.error.limitChars));
     assert.strictEqual(llama.taskCalls().length, 0);
     assert.ok(!JSON.stringify(j).includes('가가가'), 'no user text in error body');
   });
@@ -583,10 +583,10 @@ test('gateway: authenticated /health reports nCtx and effectiveMaxChars; unauthe
     assert.strictEqual(j.status, 'ok');
     assert.strictEqual(j.nCtx, 8192);
     assert.ok(Number.isInteger(j.maxConcurrent) && j.maxConcurrent >= 1, 'maxConcurrent (Gateway concurrency) for the benchmark level cap');
-    for (const name of ['evaluation', 'review', 'keywords']) {
+    for (const name of ['evaluation', 'review', 'review_summary', 'keywords']) {
       assert.ok(j.effectiveMaxChars[name] <= TASKS[name].maxInputChars);
     }
-    assert.ok(j.effectiveMaxChars.review < 20000, 'context estimate must lower review limit at 8K');
+    assert.ok(j.effectiveMaxChars.review < 6500, 'context estimate must lower review limit at 8K');
     assert.deepStrictEqual(await (await fetch(`${base}/health`)).json(), { status: 'ok' });
   });
 });
@@ -595,7 +595,7 @@ test('gateway: /health without /props → nCtx null, static limits', async () =>
   await withGateway({}, async ({ base }) => {
     const j = await (await fetch(`${base}/health`, { headers: auth() })).json();
     assert.strictEqual(j.nCtx, null);
-    assert.deepStrictEqual(j.effectiveMaxChars, { evaluation: 15000, review: 20000, keywords: 3000 });
+    assert.deepStrictEqual(j.effectiveMaxChars, { evaluation: 15000, review: 6500, review_summary: 7000, keywords: 3000 });
   });
 });
 

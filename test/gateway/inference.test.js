@@ -19,14 +19,14 @@ test('gateway config: defaults per spec 16.2', () => {
   assert.strictEqual(c.maxConcurrent, 2);
   assert.strictEqual(c.maxQueue, 4);
   assert.strictEqual(c.maxQueueWaitMs, 10000);
-  assert.deepStrictEqual(c.maxInputChars, { evaluation: 15000, review: 20000, keywords: 3000 });
+  assert.deepStrictEqual(c.maxInputChars, { evaluation: 15000, review: 6500, review_summary: 7000, keywords: 3000 });
 });
 
 test('gateway config: env overrides; invalid numbers fall back', () => {
   const c = loadGatewayConfig({
     HOST: '::1', PORT: '9000', LLAMA_BASE_URL: 'http://127.0.0.1:1234/v1/', LLAMA_MODEL_ALIAS: 'alias',
     MAX_CONCURRENT_REQUESTS: '3', MAX_QUEUE_SIZE: 'abc', MAX_QUEUE_WAIT_MS: '-5',
-    MAX_EVALUATION_INPUT_CHARS: '100', MAX_REVIEW_INPUT_CHARS: '1.5', MAX_KEYWORD_INPUT_CHARS: '0',
+    MAX_EVALUATION_INPUT_CHARS: '100', MAX_REVIEW_INPUT_CHARS: '1.5', MAX_REVIEW_SUMMARY_INPUT_CHARS: '500', MAX_KEYWORD_INPUT_CHARS: '0',
   });
   assert.strictEqual(c.host, '::1');
   assert.strictEqual(c.port, 9000);
@@ -35,7 +35,7 @@ test('gateway config: env overrides; invalid numbers fall back', () => {
   assert.strictEqual(c.maxConcurrent, 3);
   assert.strictEqual(c.maxQueue, 4);
   assert.strictEqual(c.maxQueueWaitMs, 10000);
-  assert.deepStrictEqual(c.maxInputChars, { evaluation: 100, review: 20000, keywords: 3000 });
+  assert.deepStrictEqual(c.maxInputChars, { evaluation: 100, review: 6500, review_summary: 500, keywords: 3000 });
 });
 
 test('gateway: start refuses HOST=0.0.0.0', () => {
