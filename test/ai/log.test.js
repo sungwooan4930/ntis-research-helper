@@ -89,3 +89,36 @@ test('log: orchestrator prints exactly one metadata line per run (success and fa
     assert.ok(!l.includes(SECRET_RESULT), 'model output leaked');
   }
 });
+
+test('log: 검토 구간과 종합의 원문·요지·제안을 남기지 않는다', async () => {
+  const { createApp } = require('../../server');
+  const provider = {
+    async generate(req) {
+      const output = req.task === 'review'
+        ? { gist: SECRET_RESULT, strengths: [SECRET_RESULT], weaknesses: [], edits: [{ id: 1, reason: SECRET_RESULT, revised: SECRET_RESULT }] }
+        : { strengths: [], weaknesses: [], overallComment: SECRET_RESULT };
+      return { output, finishReason: 'stop', usage: { inputTokens: 3, outputTokens: 4 }, model: 'm1' };
+    },
+  };
+  const orchestrator = createOrchestrator({
+    descriptors: [{ id: 'local', provider, enabled: true, disabledReason: null, cost: 'free', privacyVerified: true, capabilities: {} }],
+    breaker: new CircuitBreaker(), limiter: new Limiter({ maxConcurrent: 1, maxQueue: 0 }), config: { aiEnabled: true, totalTimeoutMs: 90000 },
+  });
+  const server = await new Promise((r) => { const s = createApp({ orchestrator }).listen(0, '127.0.0.1', () => r(s)); });
+  const post = (p, body) => fetch(`http://127.0.0.1:${server.address().port}${p}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const statuses = [];
+  const errors = [];
+  const origError = console.error;
+  console.error = (...a) => errors.push(a.join(' '));
+  let lines;
+  try {
+    lines = await capture(async () => {
+      statuses.push((await post('/api/review', { paragraphs: [{ id: 1, text: SECRET_TEXT }], part: 1, parts: 1 })).status);
+      statuses.push((await post('/api/review', { paragraphs: [{ id: 0, text: SECRET_TEXT }], part: 1, parts: 1 })).status);
+      statuses.push((await post('/api/review/summary', { sections: [{ gist: SECRET_TEXT, strengths: [], weaknesses: [] }] })).status);
+    });
+  } finally { console.error = origError; server.closeAllConnections(); server.close(); }
+  assert.deepStrictEqual(statuses, [200, 400, 200]);
+  assert.strictEqual(lines.length, 2);
+  for (const l of [...lines, ...errors]) assert.ok(!l.includes(SECRET_TEXT) && !l.includes(SECRET_RESULT), l);
+});

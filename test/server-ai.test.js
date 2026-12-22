@@ -8,6 +8,9 @@ const { CircuitBreaker } = require('../lib/ai/circuit-breaker');
 const { Limiter } = require('../lib/ai/concurrency');
 const { AIError } = require('../lib/ai/errors');
 
+const OK_REVIEW = { gist: 'g', strengths: ['s'], weaknesses: [], edits: [{ id: 1, reason: 'r', revised: '고친 글' }] };
+const REVIEW = { paragraphs: [{ id: 1, text: '원래 글' }], part: 1, parts: 1 };
+const SUMMARY = { sections: [{ gist: 'g', strengths: ['s'], weaknesses: [] }] };
 const OK_EVAL = { clarity: { score: 7, comment: 'c' }, summary: 's' };
 
 function fakeOrchestrator(impl) {
@@ -40,7 +43,7 @@ const post = (base, path, body) => fetch(base + path, {
   method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
 });
 
-const okOrch = () => fakeOrchestrator(async () => ({ result: OK_EVAL, meta: { provider: 'local', model: 'm' } }));
+const okOrch = () => fakeOrchestrator(async ({ task }) => ({ result: task === 'review' ? OK_REVIEW : OK_EVAL, meta: { provider: 'local', model: 'm' } }));
 
 test('ai route: success keeps old JSON shape + X-AI-Provider', async () => {
   const orch = okOrch();
@@ -61,7 +64,7 @@ test('ai route: client X-Request-Id is ignored', async () => {
   await withServer({ orchestrator: orch }, async (base) => {
     const res = await fetch(base + '/api/review', {
       method: 'POST', headers: { 'content-type': 'application/json', 'x-request-id': 'evil' },
-      body: JSON.stringify({ content: 'x' }),
+      body: JSON.stringify(REVIEW),
     });
     assert.notStrictEqual(res.headers.get('x-request-id'), 'evil');
     assert.strictEqual(orch.calls[0].task, 'review');
@@ -124,8 +127,8 @@ test('ai route: local off + verified cloud available → distinct 503 quoting th
     throw e;
   });
   await withServer({ orchestrator: orch }, async (base) => {
-    for (const route of ['/api/evaluate', '/api/review']) {
-      const r = await post(base, route, { content: 'x' });
+    for (const [route, body0] of [['/api/evaluate', { content: 'x' }], ['/api/review', REVIEW], ['/api/review/summary', SUMMARY]]) {
+      const r = await post(base, route, body0);
       assert.strictEqual(r.status, 503);
       const body = await r.json();
       assert.strictEqual(body.code, 'LOCAL_OFF_CLOUD_CONSENT');
@@ -143,7 +146,7 @@ test('ai route: error code → status mapping', async () => {
   for (const [code, status] of table) {
     const orch = fakeOrchestrator(async () => { throw new AIError(code, 'm'); });
     await withServer({ orchestrator: orch }, async (base) => {
-      const r = await post(base, '/api/review', { content: 'x' });
+      const r = await post(base, '/api/review', REVIEW);
       assert.strictEqual(r.status, status, code);
     });
   }
@@ -178,14 +181,107 @@ test('ai route: allowCloud string "true" is not consent', async () => {
   });
 });
 
-test('ai route: 4th heavy request within a minute → 429 (evaluate 2 + review 2)', async () => {
+test('rate limit: 평가 3회와 검토 10회(구간+종합)를 따로 센다', async () => {
   const orch = okOrch();
   await withServer({ orchestrator: orch }, async (base) => {
-    const statuses = [];
-    for (const p of ['/api/evaluate', '/api/evaluate', '/api/review', '/api/review']) {
-      statuses.push((await post(base, p, { content: 'x' })).status);
+    const evals = [];
+    for (let i = 0; i < 4; i++) evals.push((await post(base, '/api/evaluate', { content: 'x' })).status);
+    assert.deepStrictEqual(evals, [200, 200, 200, 429]);
+    const reviews = [];
+    for (let i = 0; i < 9; i++) reviews.push((await post(base, '/api/review', REVIEW)).status);
+    reviews.push((await post(base, '/api/review/summary', SUMMARY)).status);
+    assert.deepStrictEqual(reviews, Array(10).fill(200));
+    const over = await post(base, '/api/review', REVIEW);
+    assert.strictEqual(over.status, 429);
+    assert.ok(Number(over.headers.get('retry-after')) > 0);
+  });
+});
+
+test('review: 구간 요청 → 정리된 제안', async () => {
+  const orch = fakeOrchestrator(async () => ({
+    result: { ...OK_REVIEW, edits: [...OK_REVIEW.edits, { id: 77, reason: 'r', revised: '없는 문단' }] }, meta: { provider: 'groq' },
+  }));
+  await withServer({ orchestrator: orch }, async (base) => {
+    const res = await post(base, '/api/review', { ...REVIEW, allowCloud: true });
+    assert.strictEqual(res.status, 200);
+    assert.deepStrictEqual(await res.json(), OK_REVIEW);
+    assert.strictEqual(orch.calls[0].task, 'review');
+    assert.strictEqual(orch.calls[0].allowCloud, true);
+    assert.strictEqual(orch.calls[0].text, '[전체 1구간 중 1구간]\n\n[문단 1] 원래 글');
+  });
+});
+
+test('review: 종합 요청', async () => {
+  const result = { strengths: ['a'], weaknesses: [], overallComment: 'c' };
+  const orch = fakeOrchestrator(async () => ({ result, meta: { provider: 'local' } }));
+  await withServer({ orchestrator: orch }, async (base) => {
+    const res = await post(base, '/api/review/summary', SUMMARY);
+    assert.deepStrictEqual(await res.json(), result);
+    assert.strictEqual(orch.calls[0].task, 'review_summary');
+    assert.strictEqual(orch.calls[0].allowCloud, false);
+  });
+});
+
+test('review: 잘못된 요청은 AI를 부르지 않는다', async () => {
+  const orch = okOrch();
+  await withServer({ orchestrator: orch }, async (base) => {
+    let r = await post(base, '/api/review', { content: '옛 화면' });
+    assert.strictEqual(r.status, 400);
+    assert.strictEqual((await r.json()).error, '페이지를 새로고침한 뒤 다시 시도해 주세요.');
+    r = await post(base, '/api/review', { ...REVIEW, paragraphs: Array.from({ length: 9 }, (_, i) => ({ id: i + 1, text: '가'.repeat(600) })) });
+    assert.strictEqual(r.status, 413);
+    r = await post(base, '/api/review/summary', { sections: [] });
+    assert.strictEqual(r.status, 400);
+    assert.strictEqual(orch.calls.length, 0);
+  });
+});
+
+function realOrchestrator(localImpl, cloudImpl) {
+  const cloudCalls = [];
+  const d = (id, generate) => ({ id, enabled: true, disabledReason: null, privacyVerified: true, cost: 'free', capabilities: {}, provider: { generate } });
+  const orchestrator = createOrchestrator({
+    descriptors: [d('local', localImpl), d('groq', async (req) => { cloudCalls.push(req); return cloudImpl(req); })],
+    breaker: new CircuitBreaker(), limiter: new Limiter({ maxConcurrent: 2, maxQueue: 2, maxWaitMs: 1000 }),
+    config: { aiEnabled: true, totalTimeoutMs: 90000 }, log: () => {},
+  });
+  return { orchestrator, cloudCalls };
+}
+const down = async () => { throw new AIError('UNAVAILABLE', 'x'); };
+
+test('review: 동의가 없으면 구간도 종합도 외부 AI로 가지 않는다', async () => {
+  const { orchestrator, cloudCalls } = realOrchestrator(down, async () => ({ output: OK_REVIEW }));
+  await withServer({ orchestrator }, async (base) => {
+    for (const [route, b] of [['/api/review', REVIEW], ['/api/review/summary', SUMMARY]]) {
+      for (const allowCloud of [undefined, false, 'true', 1]) {
+        const r = await post(base, route, { ...b, allowCloud });
+        assert.strictEqual(r.status, 503);
+        assert.strictEqual((await r.json()).code, 'LOCAL_OFF_CLOUD_CONSENT');
+      }
     }
-    assert.deepStrictEqual(statuses, [200, 200, 200, 429]);
+    assert.strictEqual(cloudCalls.length, 0);
+    assert.strictEqual((await post(base, '/api/review', { ...REVIEW, allowCloud: true })).status, 200);
+    assert.strictEqual(cloudCalls.length, 1);
+  });
+});
+
+test('ai route: 외부 AI 한도 초과 → 429 AI_RATE_LIMITED + Retry-After(올림)', async () => {
+  const { orchestrator } = realOrchestrator(down, async () => { throw new AIError('RATE_LIMITED', 'x', { retryAfterMs: 19200 }); });
+  await withServer({ orchestrator }, async (base) => {
+    const r = await post(base, '/api/review', { ...REVIEW, allowCloud: true });
+    assert.strictEqual(r.status, 429);
+    assert.strictEqual(r.headers.get('retry-after'), '20');
+    const j = await r.json();
+    assert.strictEqual(j.code, 'AI_RATE_LIMITED');
+    assert.match(j.error, /잠시 후 다시 시도/);
+  });
+});
+
+test('ai route: 동의 안내가 한도 안내보다 먼저다', async () => {
+  const orch = fakeOrchestrator(async () => { throw Object.assign(new AIError('ALL_FAILED', 'x', { retryAfterMs: 5000 }), { cloudConsentAvailable: true }); });
+  await withServer({ orchestrator: orch }, async (base) => {
+    const r = await post(base, '/api/review', REVIEW);
+    assert.strictEqual(r.status, 503);
+    assert.strictEqual((await r.json()).code, 'LOCAL_OFF_CLOUD_CONSENT');
   });
 });
 
@@ -228,7 +324,7 @@ test('client disconnect aborts orchestrator signal', async () => {
     const ac = new AbortController();
     const req = fetch(base + '/api/review', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ content: 'x' }), signal: ac.signal,
+      body: JSON.stringify(REVIEW), signal: ac.signal,
     }).catch(() => {});
     await startedP;
     ac.abort();
@@ -250,7 +346,7 @@ test('request that completes normally does not abort its signal', async () => {
 test('server: 413 message uses limit when present', async () => {
   const orch = fakeOrchestrator(async () => { throw new AIError('INPUT_TOO_LONG', 'HTTP 413', { limit: 5123, provider: 'local' }); });
   await withServer({ orchestrator: orch }, async (base) => {
-    const r = await post(base, '/api/review', { content: 'x' });
+    const r = await post(base, '/api/review', REVIEW);
     assert.strictEqual(r.status, 413);
     assert.strictEqual((await r.json()).error, '현재 AI 서버 기준 최대 약 5,123자까지 분석할 수 있습니다.');
   });
@@ -259,7 +355,7 @@ test('server: 413 message uses limit when present', async () => {
 test('server: 413 without limit keeps existing message', async () => {
   const orch = fakeOrchestrator(async () => { throw new AIError('INPUT_TOO_LONG', '기존 문구', { provider: 'local' }); });
   await withServer({ orchestrator: orch }, async (base) => {
-    const r = await post(base, '/api/review', { content: 'x' });
+    const r = await post(base, '/api/review', REVIEW);
     assert.strictEqual((await r.json()).error, '기존 문구');
   });
 });

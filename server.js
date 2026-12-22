@@ -9,6 +9,9 @@ const path = require('path');
 const ntis = require('./lib/ntis');
 const rateLimit = require('./lib/ratelimit');
 const iris = require('./lib/iris');
+const { parseReviewBody, parseSummaryBody, cleanEdits, ReviewInputError } = require('./lib/review');
+
+const MAX_UPLOAD_CHARS = 20000; // 신청서 입력 한도와 같다
 
 // 파일 업로드 설정 (메모리 저장, 최대 10MB)
 const upload = multer({
@@ -111,6 +114,11 @@ function sendAIError(res, err, { invalidMessage }) {
     case 'OVERLOADED': return res.status(429).json({ error: '현재 요청이 많습니다. 잠시 후 다시 시도해 주세요.' });
     case 'ALL_FAILED':
       if (err.cloudConsentAvailable === true) return res.status(503).json({ error: CLOUD_CONSENT_MSG, code: 'LOCAL_OFF_CLOUD_CONSENT' });
+      // 요청 한도에 걸린 외부 AI가 있으면 기다렸다 다시 시도할 수 있다
+      if (Number.isFinite(err.retryAfterMs)) {
+        res.set('Retry-After', String(Math.max(1, Math.ceil(err.retryAfterMs / 1000))));
+        return res.status(429).json({ error: '무료 AI의 요청 한도에 도달했습니다. 잠시 후 다시 시도해 주세요.', code: 'AI_RATE_LIMITED' });
+      }
       return res.status(503).json({ error: UNAVAILABLE_MSG });
     case 'UNAVAILABLE':
     case 'AI_DISABLED': return res.status(503).json({ error: UNAVAILABLE_MSG });
@@ -131,6 +139,8 @@ function createApp({ orchestrator, adminToken = process.env.ADMIN_TOKEN, announc
   app.set('trust proxy', 1); // Render 등 프록시 뒤에서 실제 클라이언트 IP 인식
 
   const aiHeavyLimiter = rateLimit({ windowMs: 60000, max: Number(process.env.RATE_LIMIT_AI_HEAVY) || 3, message: '요청이 많습니다. 잠시 후 다시 시도해주세요.' });
+  // 긴 신청서 한 건이 구간 여러 개와 종합 요청으로 나뉘므로 평가와 따로 센다
+  const reviewLimiter = rateLimit({ windowMs: 60000, max: Number(process.env.RATE_LIMIT_REVIEW) || 10, message: '요청이 많습니다. 잠시 후 다시 시도해주세요.' });
   const keywordLimiter = rateLimit({ windowMs: 60000, max: Number(process.env.RATE_LIMIT_KEYWORDS) || 10, message: '요청이 많습니다. 잠시 후 다시 시도해주세요.' });
   const searchLimiter = rateLimit({ windowMs: 60000, max: Number(process.env.RATE_LIMIT_SEARCH) || 30, message: '검색 요청이 많습니다. 잠시 후 다시 시도해주세요.' });
   const announcementsLimiter = rateLimit({ windowMs: 60000, max: Number(process.env.RATE_LIMIT_ANNOUNCEMENTS) || 60, message: '요청이 많습니다. 잠시 후 다시 시도해주세요.' });
@@ -139,11 +149,17 @@ function createApp({ orchestrator, adminToken = process.env.ADMIN_TOKEN, announc
   app.use(express.json({ limit: '10mb' }));
   app.use(express.static('public'));
 
-  // AI 라우트 공통 처리
-  function aiRoute({ task, field, emptyMessage, shape }) {
+  // AI 라우트 공통 처리. parse(body)는 { text, ... }를 돌려주거나 ReviewInputError를 던진다.
+  function aiRoute({ task, parse, emptyMessage, shape = (r) => r }) {
     return async (req, res) => {
-      const text = req.body && req.body[field];
-      if (!text) return res.status(400).json({ error: emptyMessage });
+      let input;
+      try {
+        input = parse(req.body);
+      } catch (err) {
+        if (err instanceof ReviewInputError) return res.status(err.status).json({ error: err.message });
+        throw err;
+      }
+      if (!input.text) return res.status(400).json({ error: emptyMessage });
 
       const requestId = crypto.randomUUID();
       res.set('X-Request-Id', requestId);
@@ -152,25 +168,31 @@ function createApp({ orchestrator, adminToken = process.env.ADMIN_TOKEN, announc
 
       try {
         const { result, meta } = await orchestrator.run({
-          task, text, allowCloud: req.body.allowCloud === true, signal: controller.signal, requestId,
+          task, text: input.text, allowCloud: req.body.allowCloud === true, signal: controller.signal, requestId,
         });
         if (res.destroyed || res.headersSent) return undefined;
         res.set('X-AI-Provider', meta.provider);
-        return res.json(shape(result));
+        return res.json(shape(result, input));
       } catch (err) {
         return sendAIError(res, err, { invalidMessage: emptyMessage });
       }
     };
   }
 
+  const textField = (name) => (body) => ({ text: body && body[name] });
+
   app.post('/api/evaluate', aiHeavyLimiter, aiRoute({
-    task: 'evaluation', field: 'content', emptyMessage: '평가할 연구과제 내용을 입력해주세요.', shape: (r) => r,
+    task: 'evaluation', parse: textField('content'), emptyMessage: '평가할 연구과제 내용을 입력해주세요.',
   }));
-  app.post('/api/review', aiHeavyLimiter, aiRoute({
-    task: 'review', field: 'content', emptyMessage: '신청서 내용을 입력해주세요.', shape: (r) => r,
+  // 신청서 검토: 한 구간의 문단 → 고칠 문단과 지적 / 구간별 메모 → 종합 의견
+  app.post('/api/review', reviewLimiter, aiRoute({
+    task: 'review', parse: parseReviewBody, emptyMessage: '신청서 내용을 입력해주세요.', shape: (r, input) => cleanEdits(r, input.paragraphs),
+  }));
+  app.post('/api/review/summary', reviewLimiter, aiRoute({
+    task: 'review_summary', parse: parseSummaryBody, emptyMessage: '신청서 내용을 입력해주세요.',
   }));
   app.post('/api/search-assist', keywordLimiter, aiRoute({
-    task: 'keywords', field: 'description', emptyMessage: '연구 설명을 입력해주세요.', shape: (r) => ({ keywords: r.keywords }),
+    task: 'keywords', parse: textField('description'), emptyMessage: '연구 설명을 입력해주세요.', shape: (r) => ({ keywords: r.keywords }),
   }));
 
   // 관리자: AI 상태 (ADMIN_TOKEN 미설정이면 존재하지 않는 것처럼 404)
@@ -256,7 +278,7 @@ function createApp({ orchestrator, adminToken = process.env.ADMIN_TOKEN, announc
       if (ext === '.pdf') {
         // PDF 파싱 (pdf-parse v2: PDFParse 클래스 API)
         const parser = new PDFParse({ data: new Uint8Array(req.file.buffer) });
-        const data = await parser.getText();
+        const data = await parser.getText({ pageJoiner: '' }); // 쪽 사이에 '-- 1 of 12 --'를 넣지 않는다
         text = data.text;
       } else if (ext === '.docx' || ext === '.doc') {
         // Word 파싱
@@ -277,10 +299,14 @@ function createApp({ orchestrator, adminToken = process.env.ADMIN_TOKEN, announc
         return res.status(400).json({ error: '파일에서 텍스트를 추출할 수 없습니다. 스캔 이미지 PDF는 지원되지 않습니다.' });
       }
 
-      // 너무 긴 경우 앞 8000자만 사용
-      if (text.length > 8000) text = text.substring(0, 8000) + '\n...(이하 생략)';
+      // 한도를 넘으면 앞부분만 돌려주고 화면이 알릴 수 있게 전체 글자 수를 함께 준다
+      const chars = Array.from(text);
+      const truncated = chars.length > MAX_UPLOAD_CHARS;
+      if (truncated) text = chars.slice(0, MAX_UPLOAD_CHARS).join('');
 
-      res.json({ text, fileName: req.file.originalname, length: text.length });
+      res.json({
+        text, fileName: req.file.originalname, length: Math.min(chars.length, MAX_UPLOAD_CHARS), truncated, totalLength: chars.length,
+      });
     } catch (err) {
       console.error('[파일 파싱 오류]', err.message);
       res.status(500).json({ error: '파일 파싱 중 오류가 발생했습니다: ' + err.message });
