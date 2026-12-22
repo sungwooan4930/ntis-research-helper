@@ -7,7 +7,7 @@
 
   const DEFAULT_WAIT_SEC = 20;
   const MAX_WAIT_SEC = 90;
-  const MAX_WAITS = 3;
+  const MAX_WAITS = 6; // Groq 무료 한도(분당 출력 1,000토큰)에서는 구간 하나가 60초씩 세 번 기다리기도 했다(실측 2026-12-22)
   const MAX_FAILS_IN_ROW = 2;
 
   function create(text, { cloud = false } = {}) {

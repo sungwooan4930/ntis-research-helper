@@ -83,10 +83,10 @@ test('run: 429는 알려 준 시간만큼 기다렸다 같은 구간을 다시 �
   assert.strictEqual(run.wait, null);
 });
 
-test('run: 세 번 기다려도 안 되면 그 구간은 실패', async () => {
-  const h = harness([err(429, {}, 5), err(429, {}, 5), err(429, {}, 5), err(429, {}, 5)]);
+test('run: 여섯 번 기다려도 안 되면 그 구간은 실패', async () => {
+  const h = harness(Array(7).fill(err(429, {}, 5)));
   const run = await R.advance(R.create(docOf(2)), h.deps);
-  assert.deepStrictEqual(h.trail(), [1, 1, 1, 1, 2, 'S']);
+  assert.deepStrictEqual(h.trail(), [1, 1, 1, 1, 1, 1, 1, 2, 'S']);
   assert.deepStrictEqual(run.sections.map((s) => s.status), ['failed', 'done']);
 });
 
