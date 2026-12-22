@@ -10,11 +10,12 @@
   const MAX_WAITS = 3;
   const MAX_FAILS_IN_ROW = 2;
 
-  function create(text) {
+  function create(text, { cloud = false } = {}) {
     const doc = S.split(text);
     return {
       text,
       doc,
+      cloudOk: cloud, // 이 글을 외부 AI로 보내도 된다고 확인했는가(입력란을 고친 뒤에 쓴다)
       sections: S.pack(doc.paragraphs).map((s) => ({ ...s, status: 'pending', result: null, error: null })),
       edits: [],
       summary: null,
@@ -66,6 +67,21 @@
     }
     run.edits.sort((a, b) => a.id - b.id);
   }
+
+  // 화면이 고를 안내와 버튼. 멈춘 이유(stop)가 지워져도 남은 구간은 남은 것이다.
+  function progress(run) {
+    const n = (status) => run.sections.filter((s) => s.status === status).length;
+    const [done, failed, pending] = [n('done'), n('failed'), n('pending')];
+    return {
+      done, failed, pending,
+      complete: done === run.sections.length,
+      canResume: pending > 0 || (!!run.stop && failed > 0),
+      needsSummary: done > 0 && !run.summary && run.summaryStatus === 'none',
+    };
+  }
+
+  // 입력란의 글이 바뀐 뒤에 켠 동의는 바뀐 글에 대한 것이므로, 처음 글에는 따로 확인받아야 쓴다
+  const cloudAllowed = (run, { checked, text }) => checked === true && (run.cloudOk || text === run.text);
 
   const doneSections = (run) => run.sections.filter((s) => s.status === 'done');
 
@@ -155,7 +171,7 @@
     return { strengths: all('strengths'), weaknesses: all('weaknesses') };
   }
 
-  const api = { create, advance, summarize, toggle, revisedText, localSummary };
+  const api = { create, progress, cloudAllowed, advance, summarize, toggle, revisedText, localSummary };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.ReviewRun = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

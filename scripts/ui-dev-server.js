@@ -150,7 +150,7 @@ const mockOrchestrator = {
     seen.set(t, nth);
     if (t.includes('#긴한도')) throw new AIError('ALL_FAILED', 'mock: daily limit', { retryAfterMs: 600000 });
     if (t.includes('#한도') && nth === 1) throw new AIError('ALL_FAILED', 'mock: rate limited', { retryAfterMs: 5000 });
-    if (t.includes('#형식') || (t.includes('#구간오류') && nth <= 2)) throw new AIError('INVALID_OUTPUT', 'mock: invalid');
+    if (t.includes('#형식') || (t.includes('#구간오류') && nth <= 2)) throw Object.assign(new AIError('ALL_FAILED', 'mock: invalid'), { cause: new AIError('INVALID_OUTPUT', 'mock') });
     const result = { evaluation, review, review_summary: reviewSummary, keywords: (x) => ({ keywords: keywords(x) }) }[task](t);
     return { result, meta: { provider: 'local', model: 'mock', fallback: false, warnings: [] } };
   },

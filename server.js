@@ -98,8 +98,17 @@ const CLOUD_CONSENT_LABEL = '운영자 AI 서버가 응답하지 않을 때 외�
 // I3: 로컬(운영자 AI 서버)이 꺼져 있거나 바빠서 처리하지 못했고, 동의하면 처리 가능한 개인정보 검증 외부 무료 AI가 켜져 있을 때.
 const CLOUD_CONSENT_MSG = `현재 운영자 AI 서버가 응답하지 않습니다(꺼져 있거나 요청이 몰린 상태). 입력란 아래의 '${CLOUD_CONSENT_LABEL}'에 체크하면 외부 무료 AI로 처리됩니다. 체크하지 않으면 NTIS 유사과제 검색만 이용할 수 있습니다.`;
 
-function sendAIError(res, err, { invalidMessage }) {
+// 모두 실패했을 때 마지막 원인이 이 중 하나면 그 원인으로 응답한다(화면이 다시 보낼지 기다릴지 정한다)
+const RETRYABLE_CAUSES = new Set(['TIMEOUT', 'INVALID_OUTPUT', 'OVERLOADED']);
+
+function errorCodeFor(err) {
   const code = err && err.code;
+  if (code !== 'ALL_FAILED' || err.cloudConsentAvailable === true || Number.isFinite(err.retryAfterMs)) return code;
+  return err.cause && RETRYABLE_CAUSES.has(err.cause.code) ? err.cause.code : code;
+}
+
+function sendAIError(res, err, { invalidMessage }) {
+  const code = errorCodeFor(err);
   console.error('[AI 오류]', code || 'INTERNAL');
   if (res.headersSent) return;
   switch (code) {

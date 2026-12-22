@@ -42,9 +42,25 @@ test('segments: 긴 덩어리는 문장 끝에서 자른다', () => {
   for (const p of doc.paragraphs) assert.ok(p.text.endsWith('다.'), p.text.slice(-10));
 });
 
-test('segments: 줄바꿈이 있으면 문장 끝보다 줄 끝을 먼저 쓴다', () => {
-  const doc = invariant(`${'가'.repeat(400)}\n${'나'.repeat(100)}. ${'다'.repeat(300)}`);
-  assert.strictEqual(doc.paragraphs[0].text, '가'.repeat(400));
+test('segments: 문장 끝이 없을 때만 줄 끝에서 자른다', () => {
+  assert.strictEqual(invariant(`${'가'.repeat(400)}\n${'나'.repeat(300)}`).paragraphs[0].text, '가'.repeat(400));
+  const both = invariant(`${'가'.repeat(400)}\n${'나'.repeat(100)}. ${'다'.repeat(300)}`);
+  assert.ok(both.paragraphs[0].text.endsWith('나.'));
+});
+
+test('segments: 줄마다 끊긴 PDF 글도 문장 중간에서 자르지 않는다', () => {
+  const words = '본 연구는 의료 영상을 자동으로 분석하는 시스템을 개발하는 것을 목표로 한다. '.repeat(60).trim().split(' ');
+  const lines = [''];
+  for (const w of words) { if (lines[lines.length - 1].length + w.length > 38) lines.push(w); else lines[lines.length - 1] = `${lines[lines.length - 1]} ${w}`.trim(); }
+  const doc = invariant(lines.join('\n'));
+  assert.ok(doc.paragraphs.length > 3);
+  for (const p of doc.paragraphs) assert.ok(p.text.endsWith('한다.'), p.text.slice(-12));
+});
+
+test('segments: 목록 번호의 점은 문장 끝이 아니다', () => {
+  const item = (n) => `${n}. ${'항목 내용 '.repeat(30).trim()}`;
+  const doc = invariant([1, 2, 3, 4, 5].map(item).join('\n'));
+  for (const p of doc.paragraphs) assert.ok(!/(^|\s)\d\.$/.test(p.text), p.text.slice(-12));
 });
 
 test('segments: 강제 자르기도 이모지를 깨지 않는다', () => {
@@ -121,4 +137,25 @@ test('segments: 종합 요청은 한도에 맞게 줄인다', () => {
   assert.deepStrictEqual(out.map((s) => [s.strengths.length, s.weaknesses.length]), Array(4).fill([2, 1]));
   const small = [{ gist: 'a', strengths: [], weaknesses: ['b'] }];
   assert.deepStrictEqual(S.summarySections(small), small);
+});
+
+test('segments: 다른 문단을 고친 듯한 제안은 적용하지 않는다', () => {
+  const a = '본 연구는 의료 영상을 자동으로 분석하여 병변을 찾는 시스템을 개발하고 병원에서 검증한다.';
+  const b = '연구책임자는 관련 분야에서 오래 일했으며 여러 과제를 이끌었고 참여 인력을 지도한 경험이 많다.';
+  assert.deepStrictEqual(check(a, b), { apply: false, warnings: [{ type: 'unrelated' }], blanks: 0 });
+  assert.strictEqual(check(a, '의료 영상을 자동 분석해 병변을 찾는 시스템을 개발하고, [병원 이름 입력] 병원에서 성능을 검증한다.').apply, true);
+});
+
+test('segments: 합성 문서끼리 문단이 바뀐 제안은 거의 모두 걸러진다', () => {
+  const paras = FIXTURES.map((t) => S.split(t).paragraphs[0].text);
+  let missed = 0;
+  let total = 0;
+  paras.forEach((a, i) => paras.forEach((b, j) => { if (i !== j) { total++; if (check(a, b, a + b).apply) missed++; } }));
+  assert.ok(missed / total < 0.02, `${missed}/${total}`);
+});
+
+test('segments: 숫자가 같아도 기간·%p 단위가 바뀌면 적용하지 않는다', () => {
+  assert.strictEqual(check('기간은 2년이다.', '기간은 2개월이다.').apply, false);
+  assert.strictEqual(check('정확도를 5%p 높인다.', '정확도를 5% 높인다.').apply, false);
+  assert.strictEqual(check('3 년 동안 5 %p 높인다.', '3년 동안 5%p 높인다.').apply, true);
 });

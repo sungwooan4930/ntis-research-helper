@@ -189,3 +189,34 @@ test('run: 하나뿐인 구간이 실패하면 종합하지 않는다', async ()
   const run = await R.advance(R.create('짧은 글'), h.deps);
   assert.deepStrictEqual([h.trail(), run.summaryStatus, run.sections[0].status], [[1], 'none', 'failed']);
 });
+
+test('run: 남은 구간이 있으면 멈춘 이유가 지워져도 이어서 할 수 있다', async () => {
+  const run = R.create(docOf(4));
+  await R.advance(run, harness([undefined, err(503), err(503)]).deps);
+  assert.deepStrictEqual(R.progress(run), { done: 1, failed: 2, pending: 1, complete: false, canResume: true, needsSummary: true });
+  await R.advance(run, { ...harness().deps, only: 2 });
+  await R.advance(run, { ...harness().deps, only: 3 });
+  assert.deepStrictEqual([run.stop, R.progress(run)], [null, { done: 3, failed: 0, pending: 1, complete: false, canResume: true, needsSummary: true }]);
+  await R.advance(run, harness().deps);
+  assert.deepStrictEqual(R.progress(run), { done: 4, failed: 0, pending: 0, complete: true, canResume: false, needsSummary: false });
+});
+
+test('run: 도중에 종합만 만들어도 남은 구간을 이어서 할 수 있다', async () => {
+  const run = R.create(docOf(3));
+  const h = harness([undefined, () => { h.cancelled = true; return { cancelled: true }; }]);
+  await R.advance(run, h.deps);
+  await R.summarize(run, harness().deps);
+  assert.deepStrictEqual([run.stop, run.summaryStatus, R.progress(run)], [null, 'done', { done: 1, failed: 0, pending: 2, complete: false, canResume: true, needsSummary: false }]);
+});
+
+test('run: 글을 고친 뒤 켠 외부 AI 동의는 처음 글에 쓰지 않는다', () => {
+  const run = R.create('기밀내용이 있는 글');
+  assert.strictEqual(R.cloudAllowed(run, { checked: false, text: run.text }), false);
+  assert.strictEqual(R.cloudAllowed(run, { checked: true, text: run.text }), true);
+  assert.strictEqual(R.cloudAllowed(run, { checked: true, text: '지운 글' }), false);
+  // 처음부터 동의했거나, 처음 글을 보내겠다고 다시 확인한 경우
+  assert.strictEqual(R.cloudAllowed(R.create('가', { cloud: true }), { checked: true, text: '나' }), true);
+  run.cloudOk = true;
+  assert.strictEqual(R.cloudAllowed(run, { checked: true, text: '지운 글' }), true);
+  assert.strictEqual(R.cloudAllowed(run, { checked: false, text: '지운 글' }), false);
+});

@@ -7,6 +7,7 @@ const { createOrchestrator } = require('../lib/ai/orchestrator');
 const { CircuitBreaker } = require('../lib/ai/circuit-breaker');
 const { Limiter } = require('../lib/ai/concurrency');
 const { AIError } = require('../lib/ai/errors');
+const ReviewRun = require('../public/review-run');
 
 const OK_REVIEW = { gist: 'g', strengths: ['s'], weaknesses: [], edits: [{ id: 1, reason: 'r', revised: '고친 글' }] };
 const REVIEW = { paragraphs: [{ id: 1, text: '원래 글' }], part: 1, parts: 1 };
@@ -274,6 +275,47 @@ test('ai route: 외부 AI 한도 초과 → 429 AI_RATE_LIMITED + Retry-After(�
     assert.strictEqual(j.code, 'AI_RATE_LIMITED');
     assert.match(j.error, /잠시 후 다시 시도/);
   });
+});
+
+// 실제 오케스트레이터 → 서버 → 화면 진행기
+async function reviewThrough(localImpl, cloudImpl, allowCloud) {
+  const { orchestrator, cloudCalls } = realOrchestrator(localImpl, cloudImpl);
+  const statuses = [];
+  const sleeps = [];
+  const run = ReviewRun.create('원래 글이다. 연구를 한다.');
+  await withServer({ orchestrator }, (base) => ReviewRun.advance(run, {
+    isCancelled: () => false, onChange() {}, sleep: async (sec) => { sleeps.push(sec); },
+    async post(route, b) {
+      const r = await post(base, route, { ...b, allowCloud });
+      statuses.push(r.status);
+      return { ok: r.ok, status: r.status, data: await r.json(), retryAfterSec: Number(r.headers.get('retry-after')) || undefined };
+    },
+  }));
+  return { run, statuses, sleeps, cloudCalls };
+}
+const failOnce = (code) => {
+  let n = 0;
+  return async ({ task }) => {
+    if (++n === 1) { if (code === 'INVALID_OUTPUT') return { output: '형식이 틀린 답' }; throw new AIError(code, 'x'); }
+    return { output: task === 'review' ? { ...OK_REVIEW, edits: [] } : { strengths: ['s'], weaknesses: ['w'], overallComment: 'c' } };
+  };
+};
+
+test('review: 형식 오류와 시간 초과는 실제 서버를 거쳐도 한 번 다시 보낸다', async () => {
+  for (const [code, status] of [['INVALID_OUTPUT', 502], ['TIMEOUT', 504]]) {
+    const { run, statuses } = await reviewThrough(down, failOnce(code), true);
+    assert.deepStrictEqual([statuses, run.summaryStatus], [[status, 200, 200], 'done'], code);
+  }
+});
+
+test('review: 로컬이 형식을 틀리면 외부 AI 동의를 묻지 않고 다시 보낸다', async () => {
+  const { run, statuses, cloudCalls } = await reviewThrough(failOnce('INVALID_OUTPUT'), down, false);
+  assert.deepStrictEqual([statuses, run.stop, run.summaryStatus, cloudCalls.length], [[502, 200, 200], null, 'done', 0]);
+});
+
+test('review: AI가 바쁘면 기다렸다 다시 보낸다', async () => {
+  const { run, statuses, sleeps } = await reviewThrough(down, failOnce('OVERLOADED'), true);
+  assert.deepStrictEqual([statuses, sleeps, run.summaryStatus], [[429, 200, 200], [20], 'done']);
 });
 
 test('ai route: 동의 안내가 한도 안내보다 먼저다', async () => {

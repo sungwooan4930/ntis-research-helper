@@ -4,6 +4,7 @@
 
 const EVAL_MAX_CHARS = 15000;
 const REVIEW_ERROR_TITLES = { failures: '두 구간이 연달아 실패해 멈췄습니다', rate: '무료 AI의 요청 한도에 도달해 멈췄습니다', cancelled: '검토를 멈췄습니다' };
+const PENDING_TITLE = '아직 검토하지 않은 구간이 있습니다';
 
 let reviewRun = null; // 화면에 보이는 검토 한 건
 let reviewCtl = null; // 진행 중이면 AbortController
@@ -18,6 +19,7 @@ function subjectJosa(s) {
 }
 function warningText(w) {
   if (w.type === 'short') return '내용이 줄었습니다.';
+  if (w.type === 'unrelated') return '원문과 내용이 많이 다릅니다.';
   const list = w.values.map((v) => `"${v}"`).join(', ') + subjectJosa(w.values[w.values.length - 1]);
   return w.type === 'lost' ? `원문의 ${list} 빠졌습니다.` : `원문에 없는 수치 ${list} 있습니다.`;
 }
@@ -90,15 +92,16 @@ function failedHtml(run, busy) {
 }
 
 function stopHtml(run) {
-  if (!run.stop) return '';
+  const p = ReviewRun.progress(run);
   if (run.stop === 'consent') return aiErrorHtml(run.stopData, 503, 'resume');
-  const left = run.sections.some((s) => s.status !== 'done');
+  if (!run.stop && !p.canResume && !p.needsSummary) return '';
   const actions = [
-    left ? '<button type="button" class="btn btn--primary btn--sm" data-act="resume">남은 구간 이어서 검토</button>' : '',
-    run.summary ? '' : `<button type="button" class="btn btn--secondary btn--sm" data-act="summary">${left ? '지금까지 결과로 ' : ''}종합 의견 만들기</button>`,
+    p.canResume ? '<button type="button" class="btn btn--primary btn--sm" data-act="resume">남은 구간 이어서 검토</button>' : '',
+    p.needsSummary ? `<button type="button" class="btn btn--secondary btn--sm" data-act="summary">${p.complete ? '' : '지금까지 결과로 '}종합 의견 만들기</button>` : '',
   ].join('');
-  const why = run.stop !== 'cancelled' && run.stopData && run.stopData.error ? `<p>${escapeHtml(run.stopData.error)}</p>` : '';
-  return stateHtml({ title: REVIEW_ERROR_TITLES[run.stop], body: `${why}<p>끝난 구간의 결과는 남아 있고, 나머지는 원문 그대로입니다.</p>`, actions });
+  const why = run.stop && run.stop !== 'cancelled' && run.stopData && run.stopData.error ? `<p>${escapeHtml(run.stopData.error)}</p>` : '';
+  const title = run.stop ? REVIEW_ERROR_TITLES[run.stop] : p.pending ? PENDING_TITLE : '종합 의견을 아직 만들지 않았습니다';
+  return stateHtml({ title, body: `${why}<p>끝난 구간의 결과는 남아 있고, 나머지는 원문 그대로입니다.</p>`, actions });
 }
 
 function reviewBodyHtml(run, busy) {
@@ -119,7 +122,7 @@ function reviewBodyHtml(run, busy) {
     ${busy ? '' : stopHtml(run)}
     ${opinionHtml(run, busy)}
     <section class="rsec edits" aria-labelledby="editsTitle">
-      <h4 class="rsec__title" id="editsTitle">${run.edits.length ? `수정 제안 ${run.edits.length}곳 · 적용 ${applied}곳 · 나머지 문단은 원문 그대로` : busy ? '아직 수정 제안이 없습니다' : '고칠 문단을 찾지 못했습니다'}</h4>
+      <h4 class="rsec__title" id="editsTitle">${run.edits.length ? `수정 제안 ${run.edits.length}곳 · 적용 ${applied}곳 · 나머지 문단은 원문 그대로` : busy ? '아직 수정 제안이 없습니다' : ReviewRun.progress(run).complete ? '고칠 문단을 찾지 못했습니다' : '끝난 구간에서는 고칠 문단을 찾지 못했습니다'}</h4>
       ${failedHtml(run, busy)}
       ${busy ? '' : `<div class="edits__bar">
         <button type="button" class="btn btn--primary btn--sm" data-act="copy-revised">수정본 전체 복사</button>
@@ -159,6 +162,15 @@ function progressLabel(run, waitLeft) {
   return `신청서를 검토하고 있습니다 · ${run.active || run.sections.length}/${run.sections.length} 구간`;
 }
 
+// 화면 낭독기에 알릴 한 줄
+function doneMessage(run) {
+  if (run.stop) return REVIEW_ERROR_TITLES[run.stop] || '';
+  const p = ReviewRun.progress(run);
+  if (!p.done) return '';
+  if (p.pending) return `${PENDING_TITLE}.`;
+  return `검토를 마쳤습니다. 수정 제안 ${run.edits.length}곳.${p.failed ? ` ${p.failed}개 구간은 검토하지 못했습니다.` : ''}`;
+}
+
 // ===== 실행 =====
 async function driveReview(step) {
   const run = reviewRun;
@@ -182,7 +194,7 @@ async function driveReview(step) {
       try {
         return await requestJSON(path, {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: ctl.signal,
-          body: JSON.stringify({ ...body, allowCloud: $('reviewAllowCloud').checked }),
+          body: JSON.stringify({ ...body, allowCloud: ReviewRun.cloudAllowed(run, { checked: $('reviewAllowCloud').checked, text: $('reviewContent').value }) }),
         });
       } catch { return { cancelled: true }; }
     },
@@ -209,7 +221,7 @@ async function driveReview(step) {
       $('reviewProgress').innerHTML = '';
       setBusy($('reviewBtn'), false);
       renderReviewBody();
-      $('reviewSay').textContent = run.stop ? REVIEW_ERROR_TITLES[run.stop] || '' : run.sections.some((s) => s.status === 'done') ? `검토를 마쳤습니다. 수정 제안 ${run.edits.length}곳.` : '';
+      $('reviewSay').textContent = doneMessage(run);
     }
   }
 }
@@ -223,7 +235,7 @@ function submitReview() {
     $result.innerHTML = aiErrorHtml({ error: `신청서는 한 번에 ${nf.format(Segments.LIMITS.total)}자까지 검토할 수 있습니다. 나누어 검토해 주세요.` }, 413, 'review-new');
     return;
   }
-  reviewRun = ReviewRun.create(ta.value);
+  reviewRun = ReviewRun.create(ta.value, { cloud: $('reviewAllowCloud').checked });
   reviewView = 'edits';
   $result.innerHTML = '';
   driveReview(ReviewRun.advance);
@@ -231,15 +243,39 @@ function submitReview() {
 }
 $('reviewForm').addEventListener('submit', (e) => { e.preventDefault(); submitReview(); });
 
-const idle = (fn) => (btn) => { if (reviewRun && !reviewCtl) fn(btn); };
+// 입력란의 글이 검토한 글과 다르면 어느 글을 보낼지 먼저 정한다. 고치기 전 글을 말없이 다시 보내지 않는다.
+const sendOld = (step) => (btn) => {
+  if (!reviewRun || reviewCtl) return;
+  const cloud = btn.dataset.cloud === '1';
+  const same = $('reviewContent').value === reviewRun.text;
+  if (!same && !btn.dataset.old) {
+    if (!ReviewRun.progress(reviewRun).done) {
+      if (cloud) $('reviewAllowCloud').checked = true;
+      submitReview();
+      return;
+    }
+    askWhichText(btn);
+    return;
+  }
+  if (cloud) $('reviewAllowCloud').checked = true;
+  if (btn.dataset.old) reviewRun.cloudOk = true;
+  driveReview(step(btn));
+};
+function askWhichText(btn) {
+  const { act, part, cloud } = btn.dataset;
+  const attrs = `${part ? ` data-part="${part}"` : ''}${cloud ? ` data-cloud="${cloud}"` : ''}`;
+  $('reviewProgress').innerHTML = stateHtml({
+    title: '입력한 글이 검토를 시작한 때와 다릅니다',
+    body: `<p>이어서 하면 고치기 전 글을 보냅니다.${cloud || $('reviewAllowCloud').checked ? ' 외부 무료 AI로 갈 수 있습니다.' : ''} 새로 검토하면 지금 결과는 사라집니다.</p>`,
+    actions: `<button type="button" class="btn btn--primary btn--sm" data-act="review-new"${attrs}>고친 글로 새로 검토</button><button type="button" class="btn btn--secondary btn--sm" data-act="${act}" data-old="1"${attrs}>고치기 전 글로 이어서 하기</button>`,
+  });
+  $('reviewProgress').querySelector('button').focus();
+}
 wireResultActions('reviewResult', () => (reviewRun ? reviewText(reviewRun) : ''), '신청서검토.txt', {
-  'review-new': () => submitReview(),
-  resume: idle((btn) => {
-    if (btn.dataset.cloud === '1') $('reviewAllowCloud').checked = true;
-    driveReview(ReviewRun.advance);
-  }),
-  summary: idle(() => driveReview(ReviewRun.summarize)),
-  'retry-part': idle((btn) => driveReview((run, deps) => ReviewRun.advance(run, { ...deps, only: Number(btn.dataset.part) }))),
+  'review-new': (btn) => { if (btn.dataset.cloud === '1') $('reviewAllowCloud').checked = true; submitReview(); },
+  resume: sendOld(() => ReviewRun.advance),
+  summary: sendOld(() => ReviewRun.summarize),
+  'retry-part': sendOld((btn) => (run, deps) => ReviewRun.advance(run, { ...deps, only: Number(btn.dataset.part) })),
   'toggle-edit': (btn) => { ReviewRun.toggle(reviewRun, Number(btn.dataset.id)); renderReviewBody(); },
   view: (btn) => { reviewView = btn.dataset.view; renderReviewBody(); },
   'copy-revised': (btn) => copyText(btn, ReviewRun.revisedText(reviewRun), '수정본을 복사했습니다'),

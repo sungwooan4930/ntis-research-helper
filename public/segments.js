@@ -7,16 +7,20 @@
   const MAX_PARAGRAPHS = 500; // 넘으면(DOCX 표의 칸 등) 이웃한 짧은 문단을 합쳐 구간 수를 10개 이하로 유지한다
   const MERGE_CHARS = 300;
   const MIN_KEEP_RATIO = 0.6;
+  const MIN_OVERLAP = 0.3; // 합성 문서에서 서로 다른 문단의 99%가 이 값 아래다
 
   const count = (s) => { let n = 0; for (const _ of String(s)) n++; return n; };
 
-  // 600자 창 안에서 자를 위치(코드 유닛): 마지막 줄 끝 → 마지막 문장 끝 → 창 끝
+  const LIST_NUMBER = /(?:^|[\s(])(?:\d{1,4}|[가나다라마바사아자차카타파하A-Za-z])$/; // '1.' '가.' 앞부분
+
+  // 600자 창 안에서 자를 위치(코드 유닛): 마지막 문장 끝 → 마지막 줄 끝 → 창 끝.
+  // 줄 끝을 먼저 쓰면 줄마다 끊긴 PDF 글이 문장 중간에서 잘린다.
   function cutAt(win) {
-    const nl = Math.max(win.lastIndexOf('\n'), win.lastIndexOf('\r'));
-    if (nl > 0 && win.slice(0, nl).trim()) return nl + 1;
     let end = 0;
-    for (const m of win.matchAll(/[.!?。]["'”’)\]]*\s+/g)) end = m.index + m[0].length;
-    return end || win.length;
+    for (const m of win.matchAll(/[.!?。]["'”’)\]]*\s+/g)) if (!LIST_NUMBER.test(win.slice(0, m.index))) end = m.index + m[0].length;
+    if (end) return end;
+    const nl = Math.max(win.lastIndexOf('\n'), win.lastIndexOf('\r'));
+    return nl > 0 && win.slice(0, nl).trim() ? nl + 1 : win.length;
   }
 
   function cutLong(block) {
@@ -100,10 +104,26 @@
     return groups.map((g, i) => ({ part: i + 1, parts: groups.length, paragraphs: g }));
   }
 
-  // 숫자 + 바로 뒤의 자릿수 단위(조·억·만·천·백·십)나 %를 한 값으로 본다. 쉼표, 전각, 단위 앞 공백 차이는 없앤다.
+  // 숫자 + 바로 뒤의 자릿수 단위(조·억·만·천·백·십), %, %p, 기간(년·개월)을 한 값으로 본다. 쉼표, 전각, 단위 앞 공백 차이는 없앤다.
+  // 연도(2025년)는 '2025.'처럼도 쓰므로 단위를 붙이지 않는다.
   function numbers(s) {
     const t = String(s).normalize('NFKC').replace(/(\d),(?=\d{3}(?!\d))/g, '$1');
-    return Array.from(t.matchAll(/(\d+(?:\.\d+)?)(?: ?([조억만천백십]+|%|퍼센트))?/g), (m) => m[1] + (m[2] === '퍼센트' ? '%' : m[2] || ''));
+    return Array.from(t.matchAll(/(\d+(?:\.\d+)?)(?: ?([조억만천백십]+|(?:%|퍼센트) ?(?:p|포인트)|%|퍼센트|년|개월))?/g), ([, n, u = '']) => {
+      if (/^(%|퍼센트)./.test(u) && u !== '퍼센트') return `${n}%p`;
+      if (u === '퍼센트') return `${n}%`;
+      return u === '년' && Number(n) >= 1000 ? n : n + u;
+    });
+  }
+
+  // 원문의 두 글자 조각이 제안에 남은 비율. 낮으면 다른 문단을 고쳤거나 글을 갈아 쓴 것이다.
+  function overlap(original, revised) {
+    const grams = (s) => {
+      const c = Array.from(String(s).normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, ''));
+      return new Set(c.slice(1).map((x, i) => c[i] + x));
+    };
+    const a = grams(original);
+    const b = grams(revised);
+    return a.size ? Array.from(a).filter((g) => b.has(g)).length / a.size : 1;
   }
 
   const uniq = (a) => Array.from(new Set(a));
@@ -128,6 +148,7 @@
     const invented = numbers(revised).filter((n) => !known.has(n));
     if (invented.length) warnings.push({ type: 'invented', values: uniq(invented) });
     if (count(revised) < count(original) * MIN_KEEP_RATIO) warnings.push({ type: 'short' });
+    if (overlap(original, revised) < MIN_OVERLAP) warnings.push({ type: 'unrelated' });
     return { apply: warnings.length === 0, warnings, blanks: countBlanks(revised, fullText) };
   }
 

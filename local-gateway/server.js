@@ -1,7 +1,7 @@
 'use strict';
 
 // Local API Gateway: llama-server 앞단의 유일한 네트워크 진입점.
-// 인증 · 허용 작업 3종 · 고정 파라미터 · 입력 길이 · 동시성/대기열 · 출력 검증 · 메타데이터 전용 로그.
+// 인증 · 허용 작업 4종 · 고정 파라미터 · 입력 길이 · 동시성/대기열 · 출력 검증 · 메타데이터 전용 로그.
 
 const path = require('path');
 const express = require('express');
