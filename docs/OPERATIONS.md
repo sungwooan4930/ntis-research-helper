@@ -139,7 +139,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File deploy\windows\09-autostart.
 1. 후보 모델 ID를 정하고, 임시로 로컬 `.env`의 `GROQ_MODEL` 또는 `OPENROUTER_MODEL`만 바꿔 `node scripts/check-providers.js`를 실행한다. 모델 존재, 가격, 합성 키워드 호출 결과가 한 줄씩 나온다(무료 모델에 소량 호출, 키는 출력하지 않음).
 2. 평가·검토는 `test/fixtures/proposals`의 합성 문서로 `node scripts/e2e-local.js quality`와 이름 가린 비교(`blind`)를 돌려 형식 오류, 한자 혼입, 점수 분포를 본다. 결과를 기존 기록(`docs/benchmarks/2026-12-14-e2e-and-quality.md`)과 비교한다.
 3. 사용자가 승인하면 Render 대시보드의 `GROQ_MODEL`/`OPENROUTER_MODEL`을 바꾸고 `render.yaml`, `.env.example`, `lib/ai/config.js`의 기본값을 같은 커밋으로 맞춘다.
-4. **Groq 모델을 바꾸면 ZDR 설정이 모델과 무관한지 확인한다.** OpenRouter는 새 모델에 무료 ZDR 엔드포인트가 있을 때만 `PRIVACY_VERIFIED`를 `true`로 올릴 수 있다. 확인 없이 올리지 않는다.
+4. **Groq 모델을 바꾸면 ZDR 설정이 모델과 무관한지 확인한다.** OpenRouter는 새 모델에 무료 ZDR 엔드포인트가 있을 때만 `PRIVACY_VERIFIED`를 `true`로 올릴 수 있다. 확인 없이 올리지 않는다. 분당 토큰 한도도 모델마다 다르므로 `lib/ai/registry.js`의 `GROQ_MAX_INPUT_CHARS`(평가 10,000자)를 합성 글로 다시 재서 맞춘다.
 5. 로컬 모델(llama-server) 교체는 `config\local.json`의 `modelPath`와 프로필을 바꾸고(`deploy\windows\02-configure.ps1`, `03-optimize.ps1`), `LLAMA_MODEL_ALIAS`(기본 `ntis-local-qwen4`)를 맞춘 뒤 `deploy\windows\04-benchmark.ps1`로 `MAX_CONCURRENT_REQUESTS`를 다시 정한다. 개인 PC에서 값이 달라질 수 있다.
 
 ## 5. 상태 확인과 지표

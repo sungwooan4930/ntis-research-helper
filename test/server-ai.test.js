@@ -401,3 +401,14 @@ test('server: 413 without limit keeps existing message', async () => {
     assert.strictEqual((await r.json()).error, '기존 문구');
   });
 });
+
+test('server: 외부 AI에도 너무 긴 글이면 동의 안내에 줄여야 할 길이를 덧붙인다', async () => {
+  const orch = fakeOrchestrator(async () => { throw Object.assign(new AIError('ALL_FAILED', 'x'), { cloudConsentAvailable: true, cloudLimit: 10000 }); });
+  await withServer({ orchestrator: orch }, async (base) => {
+    const r = await post(base, '/api/evaluate', { content: 'x' });
+    assert.strictEqual(r.status, 503);
+    const b = await r.json();
+    assert.strictEqual(b.code, 'LOCAL_OFF_CLOUD_CONSENT');
+    assert.match(b.error, /외부 무료 AI는 최대 약 10,000자까지/);
+  });
+});

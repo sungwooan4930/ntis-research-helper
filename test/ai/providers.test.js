@@ -175,3 +175,8 @@ test('local: 413 body limitChars → AIError.limit', async () => {
   mockFetch(() => jsonRes(413, { error: { code: 'INPUT_TOO_LONG', limitChars: 'x' } }));
   await assert.rejects(p.generate(localReq), (e) => e.limit === undefined);
 });
+
+test('chat: 413은 장애가 아니라 입력 초과이고, 안내문을 그대로 보여 줄 수 있다', async () => {
+  mockFetch(() => jsonRes(413, { error: { type: 'tokens', code: 'rate_limit_exceeded', message: 'Request too large' } }, { 'retry-after': '7' }));
+  await assert.rejects(chat().generate(baseReq), (e) => e.code === 'INPUT_TOO_LONG' && e.status === 413 && e.provider === 'groq' && /내용을 줄여 주세요/.test(e.message));
+});
