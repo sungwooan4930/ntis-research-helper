@@ -159,3 +159,22 @@ test('segments: 숫자가 같아도 기간·%p 단위가 바뀌면 적용하지 
   assert.strictEqual(check('정확도를 5%p 높인다.', '정확도를 5% 높인다.').apply, false);
   assert.strictEqual(check('3 년 동안 5 %p 높인다.', '3년 동안 5%p 높인다.').apply, true);
 });
+
+test('segments: 문서에 없던 영어 낱말이 섞인 제안은 적용하지 않는다', () => {
+  const r = check('통합적 틀을 제시한다.', '통합적 틀을 제시하며, SCI급 논문 [목표 논문 수]편 이상을publication한다.');
+  assert.deepStrictEqual(r, { apply: false, warnings: [{ type: 'english', values: ['publication'] }], blanks: 1 });
+  assert.deepStrictEqual(check('모델을 만든다.', '모델을 만들고 Deep Learning, deep learning으로 검증한다.').warnings, [{ type: 'english', values: ['Deep', 'Learning'] }]);
+});
+
+test('segments: 문서에 있던 영어, 약어, 단위, 빈칸 속 영어는 막지 않는다', () => {
+  assert.strictEqual(check('모델을 만든다.', 'Transformer 모델을 만든다.', '모델을 만든다. transformer 구조를 쓴다.').apply, true);
+  assert.strictEqual(check('뇌 신호를 측정한다.', '뇌 신호를 fNIRS, EEG, IoT 센서로 측정한다.').apply, true);
+  assert.strictEqual(check('길이 5 단위로 측정한다.', '길이 5 mm 단위로 측정한다.').apply, true);
+  assert.strictEqual(check('논문을 쓴다.', '논문을 [Nature 등 목표 학술지]에 쓴다.').apply, true);
+});
+
+test('segments: 한글 용어 뒤 괄호에 적은 영어는 막지 않고, 문장 속 영어는 막는다', () => {
+  assert.strictEqual(check('감도를 높인다.', '감도(sensitivity)와 법적 쟁점 재현율(Issue Recall)을 높인다.').apply, true);
+  assert.deepStrictEqual(check('감도를 높인다.', '감도(sensitivity)를 improve하고 높인다.').warnings, [{ type: 'english', values: ['improve'] }]);
+  assert.deepStrictEqual(check('감도를 높인다.', '감도를 높인다. (the model improves)').warnings, [{ type: 'english', values: ['the', 'model', 'improves'] }]);
+});

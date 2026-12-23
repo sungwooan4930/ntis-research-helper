@@ -128,6 +128,17 @@
 
   const uniq = (a) => Array.from(new Set(a));
 
+  // 문서에 없던 영어 낱말('이상을publication한다'). 소문자가 셋 이상 이어진 것만 보아 약어(SCI, IoT)와 단위(mm)는 막지 않는다.
+  // 빈칸 [ … ] 안과 한글 용어 바로 뒤의 영문 병기 '감도(sensitivity)'도 정상 표기라 보지 않는다.
+  function newEnglish(revised, fullText) {
+    const find = (s) => (String(s).normalize('NFKC').match(/[A-Za-z]+/g) || []).filter((w) => /[a-z]{3}/.test(w));
+    const seen = new Set(find(fullText).map((w) => w.toLowerCase()));
+    return find(String(revised).replace(/\[[^[\]\r\n]{1,40}\]|([가-힣] ?)\([A-Za-z][A-Za-z0-9 ,.&/'-]*\)/g, '$1 ')).filter((w) => {
+      const key = w.toLowerCase();
+      return !seen.has(key) && seen.add(key);
+    });
+  }
+
   // 새로 생긴 대괄호 빈칸 수. [1] 같은 인용 번호와 원문에 있던 표기는 세지 않는다.
   function countBlanks(text, fullText) {
     const find = (s) => (String(s).match(/\[[^[\]\r\n]{1,40}\]/g) || []).filter((b) => /\p{L}/u.test(b));
@@ -147,6 +158,8 @@
     const known = new Set(numbers(fullText));
     const invented = numbers(revised).filter((n) => !known.has(n));
     if (invented.length) warnings.push({ type: 'invented', values: uniq(invented) });
+    const english = newEnglish(revised, fullText);
+    if (english.length) warnings.push({ type: 'english', values: english });
     if (count(revised) < count(original) * MIN_KEEP_RATIO) warnings.push({ type: 'short' });
     if (overlap(original, revised) < MIN_OVERLAP) warnings.push({ type: 'unrelated' });
     return { apply: warnings.length === 0, warnings, blanks: countBlanks(revised, fullText) };
