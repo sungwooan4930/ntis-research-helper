@@ -54,7 +54,7 @@ function loadPage() {
   // index.html이 부르는 순서 그대로
   for (const [, file] of HTML.matchAll(/<script src="\/([\w-]+\.js)\?v=/g)) vm.runInContext(read(file), ctx, { filename: file });
   return {
-    $, posts,
+    $, posts, ctx,
     type(text) { $('evalContent').value = text; $('evalContent').dispatchEvent({ type: 'input' }); },
     async submit() { $('evalForm').dispatchEvent({ type: 'submit' }); await new Promise((r) => setTimeout(r, 20)); },
   };
@@ -98,4 +98,11 @@ test('evaluate ui: 글자 수 표시는 보낼 수 있는 글을 초과로 표�
   page.type('가'.repeat(LIMIT + 1));
   assert.strictEqual(page.$('evalCount').textContent, '15,001 / 15,000자');
   assert.strictEqual(over(), true);
+});
+
+test('검토 화면: 빠진 내용을 앞부분만 두 곳까지 알려 준다', () => {
+  const { ctx } = loadPage();
+  const text = (values) => ctx.warningText({ type: 'dropped', values });
+  assert.strictEqual(text(['도서 지역에 보급한다.']), '원문의 내용이 빠진 것 같습니다: "도서 지역에 보급한다".');
+  assert.strictEqual(text(['가'.repeat(41), '나', '다', '라']), `원문의 내용이 빠진 것 같습니다: "${'가'.repeat(40)}…", "나" 외 2곳.`);
 });

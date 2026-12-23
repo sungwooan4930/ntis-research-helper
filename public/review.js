@@ -19,6 +19,10 @@ function subjectJosa(s) {
 function warningText(w) {
   if (w.type === 'short') return '내용이 줄었습니다.';
   if (w.type === 'unrelated') return '원문과 내용이 많이 다릅니다.';
+  if (w.type === 'dropped') {
+    const shown = w.values.slice(0, 2).map((v) => { const c = Array.from(v.replace(/[.。]$/, '')); return `"${c.length > 40 ? c.slice(0, 40).join('') + '…' : c.join('')}"`; });
+    return `원문의 내용이 빠진 것 같습니다: ${shown.join(', ')}${w.values.length > 2 ? ` 외 ${w.values.length - 2}곳` : ''}.`;
+  }
   if (w.type === 'english') return `원문에 없는 영어 낱말이 섞였습니다: ${w.values.map((v) => `"${v}"`).join(', ')}.`;
   const list = w.values.map((v) => `"${v}"`).join(', ') + subjectJosa(w.values[w.values.length - 1]);
   return w.type === 'lost' ? `원문의 ${list} 빠졌습니다.` : `원문에 없는 수치 ${list} 있습니다.`;

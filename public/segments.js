@@ -8,6 +8,10 @@
   const MERGE_CHARS = 300;
   const MIN_KEEP_RATIO = 0.6;
   const MIN_OVERLAP = 0.3; // 합성 문서에서 서로 다른 문단의 99%가 이 값 아래다
+  const MIN_CLAUSE_GRAMS = 8;
+  const MIN_CLAUSE_OVERLAP = 0.5;
+
+  const LIST_ITEM = /[\r\n]+(?=[ \t]*(?:[-–•·○◦●▪■□※*▶①-⑳]|\(?(?:\d{1,2}|[가나다라마바사아자차카타파하])[.)]))/g;
 
   const count = (s) => { let n = 0; for (const _ of String(s)) n++; return n; };
 
@@ -115,15 +119,24 @@
     });
   }
 
+  // 두 글자 조각의 집합(띄어쓰기와 문장부호는 뺀다)
+  function grams(s) {
+    const c = Array.from(String(s).normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, ''));
+    return new Set(c.slice(1).map((x, i) => c[i] + x));
+  }
+
   // 원문의 두 글자 조각이 제안에 남은 비율. 낮으면 다른 문단을 고쳤거나 글을 갈아 쓴 것이다.
   function overlap(original, revised) {
-    const grams = (s) => {
-      const c = Array.from(String(s).normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, ''));
-      return new Set(c.slice(1).map((x, i) => c[i] + x));
-    };
     const a = grams(original);
     const b = grams(revised);
     return a.size ? Array.from(a).filter((g) => b.has(g)).length / a.size : 1;
+  }
+
+  // 제안에서 빠진 듯한 원문의 절. 문장 끝, 쉼표, 목록 항목 앞에서 나누고, 너무 짧은 절('또한,')은 우연히 걸리므로 보지 않는다.
+  function droppedClauses(original, revised) {
+    return String(original).replace(/([.!?。]["'”’)\]]*|,)\s+/g, '$1\u0000').replace(LIST_ITEM, '\u0000').split('\u0000')
+      .map((s) => s.trim().replace(/,$/, ''))
+      .filter((s) => grams(s).size >= MIN_CLAUSE_GRAMS && overlap(s, revised) < MIN_CLAUSE_OVERLAP);
   }
 
   const uniq = (a) => Array.from(new Set(a));
@@ -161,7 +174,9 @@
     const english = newEnglish(revised, fullText);
     if (english.length) warnings.push({ type: 'english', values: english });
     if (count(revised) < count(original) * MIN_KEEP_RATIO) warnings.push({ type: 'short' });
+    const dropped = droppedClauses(original, revised);
     if (overlap(original, revised) < MIN_OVERLAP) warnings.push({ type: 'unrelated' });
+    else if (dropped.length) warnings.push({ type: 'dropped', values: dropped });
     return { apply: warnings.length === 0, warnings, blanks: countBlanks(revised, fullText) };
   }
 
