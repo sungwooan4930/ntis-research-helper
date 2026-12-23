@@ -5,6 +5,7 @@
 
 const $ = (id) => document.getElementById(id);
 const nf = new Intl.NumberFormat('ko-KR');
+const EVAL_MAX_CHARS = 15000; // lib/ai/tasks.js의 evaluation 한도. 글자 수는 서버와 같이 코드포인트로 센다(Segments.count)
 
 // ===== 유틸 =====
 function escapeHtml(s) {
@@ -453,10 +454,10 @@ function bindCounter(textareaId, countId) {
   const ta = $(textareaId), c = $(countId);
   const max = Number(c.dataset.max) || 0;
   const upd = () => {
-    const n = ta.value.length;
+    const n = Segments.count(ta.value);
     c.textContent = `${nf.format(n)} / ${nf.format(max)}자`;
-    c.classList.toggle('is-near', n >= max * 0.9 && n < max);
-    c.classList.toggle('is-over', n >= max);
+    c.classList.toggle('is-near', n >= max * 0.9 && n <= max);
+    c.classList.toggle('is-over', n > max);
     if (n > 0) ta.removeAttribute('aria-invalid');
   };
   ta.addEventListener('input', upd); upd();
@@ -552,9 +553,15 @@ async function submitEval({ forceCloud = false } = {}) {
   const ta = $('evalContent');
   const $result = $('evalResult');
   if (!requireText(ta, $result, '평가할 연구과제 내용을 입력해 주세요')) return;
+  const content = ta.value.trim();
+  const n = Segments.count(content);
+  if (n > EVAL_MAX_CHARS) {
+    $result.innerHTML = aiErrorHtml({ error: `과제 평가는 한 번에 ${nf.format(EVAL_MAX_CHARS)}자까지 할 수 있습니다(현재 ${nf.format(n)}자). 내용을 줄여 주세요.` }, 413, 'eval-retry');
+    return;
+  }
   if (forceCloud) $('evalAllowCloud').checked = true;
   const r = await runAI({
-    url: '/api/evaluate', content: ta.value.trim(), allowCloud: $('evalAllowCloud').checked, btn: $('evalBtn'), busyLabel: '평가 중…',
+    url: '/api/evaluate', content, allowCloud: $('evalAllowCloud').checked, btn: $('evalBtn'), busyLabel: '평가 중…',
     $result, waitLabel: '연구계획서를 분석하고 있습니다…', slowText: '평소보다 오래 걸리고 있습니다. 운영자 AI 서버가 바쁘면 1분 가까이 걸릴 수 있습니다.',
   });
   if (r.cancelled) { $result.innerHTML = stateHtml({ title: '평가 요청을 취소했습니다', body: '입력한 내용은 그대로 남아 있습니다.' }); return; }

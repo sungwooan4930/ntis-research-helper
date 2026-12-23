@@ -486,3 +486,53 @@ test('orchestrator: 시험 요청이 취소되거나 형식 오류로 끝나면 
   assert.strictEqual(r.meta.provider, 'local');
   assert.strictEqual(breaker.state('local').state, 'CLOSED');
 });
+
+// Provider별 입력 한도 (Groq 무료 한도는 로컬보다 짧은 글만 받는다)
+const LONG = '😀'.repeat(101); // 101자, UTF-16 길이 202
+const short = { maxInputChars: { evaluation: 100 }, privacyVerified: true };
+
+test('orchestrator: 외부 AI의 한도를 넘는 글은 보내지 않고 그 한도를 알린다', async () => {
+  const groq = fakeProvider(ok(EVAL_OK));
+  const { orch, breaker, logs } = setup({ descriptors: [desc('groq', groq, short)] });
+  await assert.rejects(
+    orch.run({ task: 'evaluation', text: LONG, allowCloud: true }),
+    (e) => e.code === 'INPUT_TOO_LONG' && e.limit === 100 && e.provider === 'groq',
+  );
+  assert.strictEqual(groq.calls.length, 0);
+  assert.strictEqual(breaker.state('groq').failures, 0);
+  assert.strictEqual(logs[0].provider, 'groq');
+  assert.strictEqual(logs[0].errorCode, 'INPUT_TOO_LONG');
+  // 경계값은 보낸다(코드포인트 기준)
+  await orch.run({ task: 'evaluation', text: '😀'.repeat(100), allowCloud: true });
+  assert.strictEqual(groq.calls.length, 1);
+});
+
+test('orchestrator: 외부 AI 한도는 로컬이 처리하는 글을 막지 않는다', async () => {
+  const local = fakeProvider(ok(EVAL_OK));
+  const { orch } = setup({ descriptors: [desc('local', local), desc('groq', fakeProvider(ok(EVAL_OK)), short)] });
+  const r = await orch.run({ task: 'evaluation', text: LONG, allowCloud: true });
+  assert.strictEqual(r.meta.provider, 'local');
+});
+
+test('orchestrator: 로컬이 실패하고 외부 AI에는 너무 긴 글이면 외부 AI 한도를 알린다', async () => {
+  const groq = fakeProvider(ok(EVAL_OK));
+  const { orch } = setup({ descriptors: [desc('local', fakeProvider(fail('UNAVAILABLE'))), desc('groq', groq, short)] });
+  await assert.rejects(orch.run({ task: 'evaluation', text: LONG, allowCloud: true }), (e) => e.code === 'INPUT_TOO_LONG' && e.limit === 100);
+  assert.strictEqual(groq.calls.length, 0);
+});
+
+test('orchestrator: 동의를 물을 때 글이 외부 AI 한도를 넘으면 한도를 함께 알린다', async () => {
+  const { orch } = setup({ descriptors: [desc('local', fakeProvider(fail('UNAVAILABLE'))), desc('groq', fakeProvider(ok(EVAL_OK)), short)] });
+  await assert.rejects(orch.run({ task: 'evaluation', text: LONG }), (e) => e.cloudConsentAvailable === true && e.cloudLimit === 100);
+  await assert.rejects(orch.run({ task: 'evaluation', text: TEXT }), (e) => e.cloudConsentAvailable === true && e.cloudLimit === undefined);
+});
+
+test('orchestrator: 시험 요청이 입력 초과로 거절되어도 다음 사람의 요청을 막지 않는다', async () => {
+  const groq = fakeProvider((req, n) => (n === 1 ? fail('INPUT_TOO_LONG')() : ok(EVAL_OK)()));
+  const { orch, breaker, now } = setup({ descriptors: [desc('groq', groq, { privacyVerified: true })] });
+  breaker.cooldown('groq', 1000);
+  now.advance(1001);
+  await assert.rejects(orch.run({ task: 'evaluation', text: TEXT, allowCloud: true }), { code: 'INPUT_TOO_LONG' });
+  const r = await orch.run({ task: 'evaluation', text: TEXT, allowCloud: true });
+  assert.strictEqual(r.meta.provider, 'groq');
+});

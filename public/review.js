@@ -2,7 +2,6 @@
 // 모델이 만든 글은 모두 escapeHtml을 거쳐 표시한다.
 'use strict';
 
-const EVAL_MAX_CHARS = 15000;
 const REVIEW_ERROR_TITLES = { failures: '두 구간이 연달아 실패해 멈췄습니다', rate: '무료 AI의 요청 한도에 도달해 멈췄습니다', cancelled: '검토를 멈췄습니다' };
 const PENDING_TITLE = '아직 검토하지 않은 구간이 있습니다';
 

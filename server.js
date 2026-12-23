@@ -122,7 +122,10 @@ function sendAIError(res, err, { invalidMessage }) {
       return res.status(413).json({ error: err.message });
     case 'OVERLOADED': return res.status(429).json({ error: '현재 요청이 많습니다. 잠시 후 다시 시도해 주세요.' });
     case 'ALL_FAILED':
-      if (err.cloudConsentAvailable === true) return res.status(503).json({ error: CLOUD_CONSENT_MSG, code: 'LOCAL_OFF_CLOUD_CONSENT' });
+      if (err.cloudConsentAvailable === true) {
+        const tooLong = Number.isFinite(err.cloudLimit) ? ` 외부 무료 AI는 최대 약 ${err.cloudLimit.toLocaleString('en-US')}자까지 처리할 수 있으므로 내용을 먼저 줄여 주세요.` : '';
+        return res.status(503).json({ error: CLOUD_CONSENT_MSG + tooLong, code: 'LOCAL_OFF_CLOUD_CONSENT' });
+      }
       // 요청 한도에 걸린 외부 AI가 있으면 기다렸다 다시 시도할 수 있다
       if (Number.isFinite(err.retryAfterMs)) {
         res.set('Retry-After', String(Math.max(1, Math.ceil(err.retryAfterMs / 1000))));

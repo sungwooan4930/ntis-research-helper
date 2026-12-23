@@ -129,3 +129,9 @@ test('LLM_PROVIDERS 호환: 명시적 false(또는 true 아닌 값)는 목록보
   assert.strictEqual(loadConfig({ ...env, GROQ_ENABLED: 'TRUE' }).groq.enabled, false);
   assert.strictEqual(byId(buildRegistry(loadConfig({ ...env, GROQ_ENABLED: 'false' })), 'groq').disabledReason, 'DISABLED');
 });
+
+test('groq 평가 입력은 10,000자까지(무료 한도 분당 입력 7,000토큰, 실측 2026-12-23), 로컬은 작업 한도 그대로', () => {
+  const reg = buildRegistry(loadConfig(FULL));
+  assert.deepStrictEqual(byId(reg, 'groq').maxInputChars, { evaluation: 10000 });
+  assert.strictEqual(byId(reg, 'local').maxInputChars, undefined);
+});
