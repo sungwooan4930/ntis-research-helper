@@ -83,6 +83,13 @@ test('parseProjectsXml: 결과 0건', async () => {
   assert.deepStrictEqual(projects, []);
 });
 
+// NTIS는 결과가 없으면 빈 태그 <RESULTSET />를 보낸다
+test('parseProjectsXml: 빈 RESULTSET 태그는 과제 0개다', async () => {
+  const { total, projects } = await ntis.parseProjectsXml('<RESULT><NAVIGATION /><TOTALHITS>0</TOTALHITS><HITS>0</HITS><RESULTSET /></RESULT>');
+  assert.strictEqual(total, 0);
+  assert.deepStrictEqual(projects, []);
+});
+
 test('parseProjectsXml: 오류 XML → NtisError', async () => {
   await assert.rejects(() => ntis.parseProjectsXml(ERROR_XML), ntis.NtisError);
 });
