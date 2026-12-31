@@ -125,9 +125,10 @@ MIT
 4. 무료 플랜은 15분 유휴 시 슬립 → 첫 요청이 30~60초 걸릴 수 있습니다.
 
 ### 광고(AdSense) 적용
-- `public/index.html`의 `ca-pub-YOUR_ADSENSE_CLIENT_ID`(및 `YOUR_AD_SLOT_*`)를 승인받은 실제 값으로 교체.
+- 모든 `public/*.html`의 `<head>`에 자동 광고 코드가 들어 있습니다. 새 페이지를 만들면 같은 코드를 넣으세요(`test/adsense.test.js`가 확인).
+- 게시자 ID를 바꿀 때는 `public/ads.txt`와 모든 페이지를 함께 고칩니다.
+- 광고 켜기·끄기, 광고를 뺄 페이지, 광고 형식은 코드가 아니라 AdSense 화면(광고 → 사이트 옆 수정)에서 정합니다.
 - AdSense 신청 시 사이트 URL과 함께 `/privacy.html`(개인정보처리방침), `/about.html`(소개)이 제공됩니다.
-- `public/privacy.html`의 문의 이메일 placeholder를 실제 주소로 교체.
 
 ### Rate limit
 - 기본(IP별, 분당): 평가 3회(`RATE_LIMIT_AI_HEAVY`), 신청서 검토 10회(`RATE_LIMIT_REVIEW`, 긴 신청서는 5,000자 구간마다 1회 + 종합 1회), 키워드 10회(`RATE_LIMIT_KEYWORDS`), 검색 30회(`RATE_LIMIT_SEARCH`).
