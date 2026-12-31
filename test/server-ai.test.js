@@ -119,7 +119,7 @@ test('ai route: local off + verified cloud available → distinct 503 quoting th
   const fs = require('node:fs');
   const path = require('node:path');
   const { CLOUD_CONSENT_LABEL } = require('../server');
-  const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'proposal.html'), 'utf8');
   // 체크박스 두 개(평가·검토) 모두 같은 문구여야 안내가 화면과 일치한다
   assert.strictEqual(html.split(`> ${CLOUD_CONSENT_LABEL}</label>`).length - 1, 2);
   const orch = fakeOrchestrator(async () => {

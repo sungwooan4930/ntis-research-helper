@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <!-- 신청서와 연구 내용을 입력하는 화면. 광고·분석 등 외부 스크립트를 넣지 않는다(브라우저도 막는다). -->
+  <meta http-equiv="Content-Security-Policy" content="script-src 'self'" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="연구과제 내용을 AI로 평가받고, 신청서에서 고칠 문단의 수정안을 받아 보세요. 무료이며 가입이 필요 없습니다." />
+  <meta name="theme-color" content="#ffffff" />
+  <meta property="og:title" content="과제 평가 · 신청서 평가·수정" />
+  <meta property="og:description" content="연구과제 내용을 AI로 평가받고, 신청서에서 고칠 문단의 수정안을 받아 보세요. 무료이며 가입이 필요 없습니다." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://ntis-research-helper.onrender.com/proposal.html" />
+  <meta property="og:site_name" content="NTIS 과제 도우미" />
+  <title>과제 평가 · 신청서 평가·수정 · NTIS 과제 도우미</title>
+  <link rel="preload" href="/fonts/PretendardVariable.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="/style.css?v=20261222a" />
+</head>
+<body>
+  <a class="skip-link" href="#main">본문으로 건너뛰기</a>
+
+  <header class="site-header">
+    <div class="site-header__inner">
+      <a class="brand" href="/">NTIS 과제 도우미</a>
+      <nav class="tabs" aria-label="기능">
+        <a class="tab" href="/">유사 과제 검색</a>
+        <a class="tab active" href="#evaluate" data-tab="evaluate" aria-current="page">과제 평가</a>
+        <a class="tab" href="#review" data-tab="review">신청서 평가·수정</a>
+      </nav>
+      <a class="header-link" href="/guide-ai-review.html">이용 안내</a>
+    </div>
+  </header>
+
+  <div id="demoBanner" class="notice notice--warn notice--bar demo-banner hidden" role="status">
+    <strong>데모 모드</strong> · NTIS API 키가 설정되지 않아 샘플 데이터를 보여 줍니다.
+  </div>
+
+  <main id="main" tabindex="-1">
+    <h1 class="sr-only">과제 평가 · 신청서 평가·수정</h1>
+
+    <!-- ==================== 과제 평가 ==================== -->
+    <section id="evaluate" class="panel active" aria-labelledby="evaluateTitle">
+      <div class="work">
+        <div class="work__intro">
+          <h2 class="page-title" id="evaluateTitle">과제 평가</h2>
+          <p class="page-lead">연구 목적·방법·기대효과를 붙여 넣으면 네 가지 기준의 점수와 근거, 개선 제안을 드립니다. 결과는 공식 NTIS 평가가 아닌 참고 자료입니다.</p>
+        </div>
+
+        <form class="work__form" id="evalForm" novalidate>
+          <div class="field">
+            <div class="field__head">
+              <label for="evalContent">연구과제 내용</label>
+              <button type="button" id="evalExample" class="btn btn--quiet btn--sm">예시 채우기</button>
+            </div>
+            <div id="evalImportNote" class="notice notice--info hidden" role="status"></div>
+            <textarea id="evalContent" name="content" rows="10" spellcheck="false"
+                      aria-describedby="evalCount evalPrivacy"
+                      placeholder="예: 본 연구는 딥러닝으로 단백질-리간드 결합 친화도를 예측해 신약 후보물질을 발굴한다…"></textarea>
+            <p class="counter" id="evalCount" data-max="15000">0 / 15,000자</p>
+          </div>
+
+          <div class="consent" id="evalPrivacy">
+            <p class="consent__info">입력한 내용은 운영자 AI 서버에서 분석하며, 아래에 체크한 경우에만 외부 무료 AI로 보낼 수 있습니다. 서비스는 입력 내용을 따로 보관하지 않지만 요청은 Render·Cloudflare를 거칩니다. 개인정보·기관 기밀·특허 출원 전 정보는 넣지 마세요. <a href="/privacy.html" target="_blank" rel="noopener">개인정보처리방침<span class="sr-only"> (새 창)</span></a></p>
+            <label class="check"><input type="checkbox" id="evalAllowCloud" name="allowCloud"> 운영자 AI 서버가 응답하지 않을 때 외부 무료 AI(Groq 등)로 처리하는 것을 허용합니다.</label>
+          </div>
+
+          <div class="form-actions">
+            <button id="evalBtn" class="btn btn--primary" type="submit">평가 요청</button>
+            <span class="form-actions__hint">보통 10–30초 걸립니다.</span>
+          </div>
+        </form>
+
+        <div id="evalResult" class="result result--work" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <!-- ==================== 신청서 평가·수정 ==================== -->
+    <section id="review" class="panel" aria-labelledby="reviewTitle" hidden>
+      <div class="work work--wide">
+        <div class="work__intro">
+          <h2 class="page-title" id="reviewTitle">신청서 평가·수정</h2>
+          <p class="page-lead">신청서를 올리거나 붙여 넣으면 강점과 보완할 점을 정리하고, 고칠 문단만 골라 제안합니다. 나머지 문단은 원문 그대로 남습니다.</p>
+        </div>
+
+        <form class="work__form" id="reviewForm" novalidate>
+          <div class="upload" id="uploadArea">
+            <input type="file" id="fileInput" accept=".pdf,.docx,.doc,.txt" class="sr-only" tabindex="-1" aria-hidden="true">
+            <div class="upload__state" id="uploadPlaceholder">
+              <p class="upload__title">신청서 파일을 끌어다 놓거나 <button type="button" class="link-btn" id="uploadTrigger">파일 선택</button></p>
+              <p class="upload__meta">PDF · DOCX · TXT, 최대 10&nbsp;MB · HWP는 PDF나 DOCX로 바꿔서 올려 주세요</p>
+            </div>
+            <div class="upload__state upload__state--done hidden" id="uploadFileInfo">
+              <p class="upload__title"><span class="upload__ok" aria-hidden="true">✓</span> <span id="uploadFileName"></span></p>
+              <button type="button" class="btn btn--quiet btn--sm" id="uploadRemove">파일 제거</button>
+            </div>
+            <div class="upload__state hidden" id="uploadLoading" role="status">
+              <p class="upload__title"><span class="spinner" aria-hidden="true"></span> 파일에서 글자를 읽고 있습니다…</p>
+            </div>
+          </div>
+
+          <div id="uploadNote" class="notice hidden" role="status"></div>
+
+          <div class="field">
+            <div class="field__head">
+              <label for="reviewContent">신청서 내용</label>
+              <button type="button" id="reviewExample" class="btn btn--quiet btn--sm">예시 채우기</button>
+            </div>
+            <textarea id="reviewContent" name="content" rows="10" spellcheck="false"
+                      aria-describedby="reviewCount reviewPrivacy"
+                      placeholder="신청서 본문을 붙여 넣거나 위에서 파일을 올려 주세요…"></textarea>
+            <p class="counter" id="reviewCount" data-max="20000">0 / 20,000자</p>
+          </div>
+
+          <div class="consent" id="reviewPrivacy">
+            <p class="consent__info">올린 파일과 입력한 내용은 운영자 AI 서버에서 분석하며, 아래에 체크한 경우에만 외부 무료 AI로 보낼 수 있습니다. 파일은 글자만 읽고 따로 보관하지 않지만 요청은 Render·Cloudflare를 거칩니다. 개인정보·기관 기밀·특허 출원 전 정보는 넣지 마세요. <a href="/privacy.html" target="_blank" rel="noopener">개인정보처리방침<span class="sr-only"> (새 창)</span></a></p>
+            <label class="check"><input type="checkbox" id="reviewAllowCloud" name="allowCloud"> 운영자 AI 서버가 응답하지 않을 때 외부 무료 AI(Groq 등)로 처리하는 것을 허용합니다.</label>
+          </div>
+
+          <div class="form-actions">
+            <button id="reviewBtn" class="btn btn--primary" type="submit">검토 요청</button>
+            <span class="form-actions__hint">5,000자 이하는 1분 안팎, 20,000자는 2–8분 걸립니다. AI 요청 한도에 걸리면 기다렸다 이어서 합니다.</span>
+          </div>
+        </form>
+
+        <div id="reviewResult" class="result result--work"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="site-footer__inner">
+      <nav aria-label="안내 문서">
+        <a href="/">홈</a>
+        <a href="/about.html">소개</a>
+        <a href="/guide-ntis-search.html">NTIS 검색 활용법</a>
+        <a href="/guide-proposal.html">신청서 작성법</a>
+        <a href="/guide-ai-review.html">AI 검토 활용법</a>
+        <a href="/faq.html">FAQ</a>
+        <a href="/privacy.html">개인정보처리방침</a>
+      </nav>
+      <p>과제 정보 출처: <a href="https://www.ntis.go.kr" target="_blank" rel="noopener">NTIS Open API<span class="sr-only"> (새 창)</span></a> · AI 결과는 참고용이며 공식 평가가 아닙니다.</p>
+    </div>
+  </footer>
+
+  <script src="/diff.js?v=20261222a"></script>
+  <script src="/segments.js?v=20261222a"></script>
+  <script src="/review-run.js?v=20261222a"></script>
+  <script src="/common.js?v=20261231a"></script>
+  <script src="/proposal.js?v=20261231a"></script>
+  <script src="/review.js?v=20261231a"></script>
+</body>
+</html>

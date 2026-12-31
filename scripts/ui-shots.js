@@ -4,8 +4,8 @@
 //
 //   node scripts/ui-shots.js --url http://127.0.0.1:4310 --out docs/ui-redesign/after [--widths 360,768,1440] [--only search-results]
 //
-// 시나리오는 안정적인 id/data-tab만 쓴다(재설계 전후 공통): #searchQuery #searchBtn #searchResult #evalContent #evalBtn
-// #evalResult #reviewContent #reviewBtn #reviewResult #evalExample #reviewExample, [data-tab=...]
+// 시나리오는 안정적인 id만 쓴다(재설계 전후 공통): #searchQuery #searchBtn #searchResult #evalContent #evalBtn
+// #evalResult #reviewContent #reviewBtn #reviewResult #evalExample #reviewExample
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -39,7 +39,6 @@ window.__ui = {
   },
   filled(id) { const el = document.getElementById(id); return !!el && el.children.length > 0 && this.idle(); },
   set(id, v) { const el = document.getElementById(id); el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); },
-  tab(name) { document.querySelector('[data-tab="' + name + '"]').click(); },
   click(sel) { document.querySelector(sel).click(); },
 };`;
 
@@ -49,12 +48,12 @@ const SCENARIOS = [
   { name: 'search-results', steps: [`__ui.set('searchQuery','딥러닝 신약')`, `__ui.click('#searchBtn')`, `await __ui.until(() => __ui.filled('searchResult'))`, `window.scrollTo(0,0)`] },
   { name: 'search-empty', steps: [`__ui.set('searchQuery','결과없음 테스트')`, `__ui.click('#searchBtn')`, `await __ui.until(() => __ui.filled('searchResult'))`, `window.scrollTo(0,0)`] },
   { name: 'search-error', steps: [`__ui.set('searchQuery','오류 테스트')`, `__ui.click('#searchBtn')`, `await __ui.until(() => __ui.filled('searchResult'))`, `window.scrollTo(0,0)`] },
-  { name: 'evaluate-result', steps: [`__ui.tab('evaluate')`, `__ui.click('#evalExample')`, `__ui.click('#evalBtn')`, `await __ui.until(() => __ui.filled('evalResult'))`, `window.scrollTo(0,0)`] },
-  { name: 'evaluate-error', steps: [`__ui.tab('evaluate')`, `__ui.set('evalContent','#오류 합성 입력: 운영자 AI 서버가 꺼진 상황을 확인한다.')`, `__ui.click('#evalBtn')`, `await __ui.until(() => __ui.filled('evalResult'))`, `window.scrollTo(0,0)`] },
+  { name: 'evaluate-result', path: '/proposal.html#evaluate', steps: [`__ui.click('#evalExample')`, `__ui.click('#evalBtn')`, `await __ui.until(() => __ui.filled('evalResult'))`, `window.scrollTo(0,0)`] },
+  { name: 'evaluate-error', path: '/proposal.html#evaluate', steps: [`__ui.set('evalContent','#오류 합성 입력: 운영자 AI 서버가 꺼진 상황을 확인한다.')`, `__ui.click('#evalBtn')`, `await __ui.until(() => __ui.filled('evalResult'))`, `window.scrollTo(0,0)`] },
   { name: 'search-slow', steps: [`__ui.set('searchQuery','지연 테스트')`, `__ui.click('#searchBtn')`, `await __ui.sleep(5600)`, `window.scrollTo(0,0)`] },
-  { name: 'send-to-evaluate', steps: [`__ui.set('searchQuery','딥러닝 신약')`, `__ui.click('#searchBtn')`, `await __ui.until(() => __ui.filled('searchResult'))`, `document.querySelectorAll('.eval-from-search')[1].click()`, `window.scrollTo(0,0)`] },
-  { name: 'evaluate-wait', steps: [`__ui.tab('evaluate')`, `__ui.set('evalContent','#지연 합성 입력: 응답 대기 화면 확인')`, `__ui.click('#evalBtn')`, `await __ui.sleep(2300)`, `window.scrollTo(0,0)`] },
-  { name: 'review-result', steps: [`__ui.tab('review')`, `__ui.click('#reviewExample')`, `__ui.click('#reviewBtn')`, `await __ui.until(() => __ui.filled('reviewResult'))`, `window.scrollTo(0,0)`] },
+  { name: 'send-to-evaluate', steps: [`__ui.set('searchQuery','딥러닝 신약')`, `__ui.click('#searchBtn')`, `await __ui.until(() => __ui.filled('searchResult'))`, `setTimeout(() => document.querySelectorAll('.eval-from-search')[1].click(), 600)`], leaves: true },
+  { name: 'evaluate-wait', path: '/proposal.html#evaluate', steps: [`__ui.set('evalContent','#지연 합성 입력: 응답 대기 화면 확인')`, `__ui.click('#evalBtn')`, `await __ui.sleep(2300)`, `window.scrollTo(0,0)`] },
+  { name: 'review-result', path: '/proposal.html#review', steps: [`__ui.click('#reviewExample')`, `__ui.click('#reviewBtn')`, `await __ui.until(() => __ui.filled('reviewResult'))`, `window.scrollTo(0,0)`] },
 ];
 
 async function cdpConnect(wsUrl) {
@@ -71,7 +70,11 @@ async function cdpConnect(wsUrl) {
     } else if (msg.method) listeners.forEach((l) => l(msg));
   };
   const send = (method, params = {}) => new Promise((resolve, reject) => { const i = ++id; pending.set(i, { resolve, reject }); ws.send(JSON.stringify({ id: i, method, params })); });
-  const once = (method) => new Promise((resolve) => { const l = (m) => { if (m.method === method) { listeners.splice(listeners.indexOf(l), 1); resolve(m.params); } }; listeners.push(l); });
+  const once = (method, ms = 20000) => new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error(`${method} not received in ${ms}ms`)), ms);
+    const l = (m) => { if (m.method === method) { clearTimeout(t); listeners.splice(listeners.indexOf(l), 1); resolve(m.params); } };
+    listeners.push(l);
+  });
   return { send, once, close: () => ws.close() };
 }
 
@@ -95,13 +98,19 @@ async function main() {
         if (ONLY && !ONLY.split(',').includes(sc.name)) continue;
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: w, height: 900, deviceScaleFactor: 1, mobile: w < 768 });
         await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+        // 직전과 #만 다른 주소는 다시 불러오지 않으므로 빈 페이지를 거친다
+        const blank = cdp.once('Page.loadEventFired');
+        await cdp.send('Page.navigate', { url: 'about:blank' });
+        await blank;
         const loaded = cdp.once('Page.loadEventFired');
-        await cdp.send('Page.navigate', { url: BASE + '/' + QUERY });
+        await cdp.send('Page.navigate', { url: BASE + (sc.path || '/').replace(/(?=#|$)/, QUERY) });
         await loaded;
         await cdp.send('Runtime.evaluate', { expression: 'document.fonts.ready.then(() => true)', awaitPromise: true });
         const body = `(async () => { ${HELPERS}\n${sc.steps.join(';\n')};\n await __ui.sleep(250); return 'ok'; })()`;
+        const left = sc.leaves ? cdp.once('Page.loadEventFired') : null; // 마지막 단계에서 다른 페이지로 간다
         const r = await cdp.send('Runtime.evaluate', { expression: body, awaitPromise: true, returnByValue: true });
         if (r.exceptionDetails) throw new Error(`${sc.name}@${w}: ${r.exceptionDetails.exception ? r.exceptionDetails.exception.description : r.exceptionDetails.text}`);
+        if (left) { await left; await sleep(300); }
         const m = await cdp.send('Page.getLayoutMetrics');
         const h = Math.ceil(Math.min(m.cssContentSize.height, 12000));
         const shot = await cdp.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: { x: 0, y: 0, width: w, height: h, scale: 1 } });

@@ -20,7 +20,14 @@
   <link rel="preload" href="/fonts/PretendardVariable.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="stylesheet" href="/style.css?v=20261222a" />
 
-  <!-- Google AdSense -->
+  <!-- 예전 주소(/#evaluate, /#review)는 광고를 부르기 전에 광고 없는 화면으로 옮긴다 -->
+  <script>
+    function goProposal() { if (/^#(evaluate|review)$/.test(location.hash)) location.replace('/proposal.html' + location.hash); }
+    goProposal();
+    addEventListener('hashchange', goProposal);
+  </script>
+
+  <!-- Google AdSense: 연구 내용을 입력하는 proposal.html에는 넣지 않는다 -->
   <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-2561714903615592"
      crossorigin="anonymous"></script>
 </head>
@@ -30,13 +37,13 @@
   <header class="site-header">
     <div class="site-header__inner">
       <a class="brand" href="/">NTIS 과제 도우미</a>
-      <nav class="tabs" role="tablist" aria-label="기능">
-        <button class="tab active" type="button" role="tab" id="tab-search" data-tab="search" aria-controls="search" aria-selected="true">유사 과제 검색</button>
-        <button class="tab" type="button" role="tab" id="tab-evaluate" data-tab="evaluate" aria-controls="evaluate" aria-selected="false" tabindex="-1">과제 평가</button>
-        <button class="tab" type="button" role="tab" id="tab-review" data-tab="review" aria-controls="review" aria-selected="false" tabindex="-1">신청서 평가·수정</button>
+      <nav class="tabs" aria-label="기능">
+        <a class="tab active" href="/" aria-current="page">유사 과제 검색</a>
+        <a class="tab" href="/proposal.html#evaluate">과제 평가</a>
+        <a class="tab" href="/proposal.html#review">신청서 평가·수정</a>
       </nav>
       <a class="header-link" href="/guide-ntis-search.html">이용 안내</a>
-      <a class="pill pill--ink header-cta" href="#evaluate">제안서 평가받기</a>
+      <a class="pill pill--ink header-cta" href="/proposal.html#evaluate">제안서 평가받기</a>
     </div>
   </header>
 
@@ -46,7 +53,7 @@
 
   <main id="main" tabindex="-1">
     <!-- ==================== 유사 과제 검색 ==================== -->
-    <section id="search" class="panel panel--home active" role="tabpanel" aria-labelledby="tab-search">
+    <section id="search" class="panel panel--home active" aria-label="유사 과제 검색">
       <div class="hero">
         <p class="hero__eyebrow reveal">국가R&D 과제 검색 · 제안서 평가</p>
         <h1 class="hero__title reveal" style="--d:60ms">지원할 공모를 찾고,<br class="hero__br" /> 제안서를 다듬으세요</h1>
@@ -122,8 +129,8 @@
         </form>
 
         <div class="hero__ctas reveal" style="--d:240ms">
-          <a class="pill pill--lime" href="#evaluate">제안서 평가받기</a>
-          <a class="pill pill--soft" href="#review">신청서 검토·수정</a>
+          <a class="pill pill--lime" href="/proposal.html#evaluate">제안서 평가받기</a>
+          <a class="pill pill--soft" href="/proposal.html#review">신청서 검토·수정</a>
         </div>
       </div>
 
@@ -156,94 +163,6 @@
         <nav id="searchPagination" class="pagination" aria-label="검색 결과 페이지"></nav>
       </div>
     </section>
-
-    <!-- ==================== 과제 평가 ==================== -->
-    <section id="evaluate" class="panel" role="tabpanel" aria-labelledby="tab-evaluate" hidden>
-      <div class="work">
-        <div class="work__intro">
-          <h2 class="page-title">과제 평가</h2>
-          <p class="page-lead">연구 목적·방법·기대효과를 붙여 넣으면 네 가지 기준의 점수와 근거, 개선 제안을 드립니다. 결과는 공식 NTIS 평가가 아닌 참고 자료입니다.</p>
-        </div>
-
-        <form class="work__form" id="evalForm" novalidate>
-          <div class="field">
-            <div class="field__head">
-              <label for="evalContent">연구과제 내용</label>
-              <button type="button" id="evalExample" class="btn btn--quiet btn--sm">예시 채우기</button>
-            </div>
-            <div id="evalImportNote" class="notice notice--info hidden" role="status"></div>
-            <textarea id="evalContent" name="content" rows="10" spellcheck="false"
-                      aria-describedby="evalCount evalPrivacy"
-                      placeholder="예: 본 연구는 딥러닝으로 단백질-리간드 결합 친화도를 예측해 신약 후보물질을 발굴한다…"></textarea>
-            <p class="counter" id="evalCount" data-max="15000">0 / 15,000자</p>
-          </div>
-
-          <div class="consent" id="evalPrivacy">
-            <p class="consent__info">입력한 내용은 운영자 AI 서버에서 분석하며, 아래에 체크한 경우에만 외부 무료 AI로 보낼 수 있습니다. 서비스는 입력 내용을 따로 보관하지 않지만 요청은 Render·Cloudflare를 거칩니다. 개인정보·기관 기밀·특허 출원 전 정보는 넣지 마세요. <a href="/privacy.html">개인정보처리방침</a></p>
-            <label class="check"><input type="checkbox" id="evalAllowCloud" name="allowCloud"> 운영자 AI 서버가 응답하지 않을 때 외부 무료 AI(Groq 등)로 처리하는 것을 허용합니다.</label>
-          </div>
-
-          <div class="form-actions">
-            <button id="evalBtn" class="btn btn--primary" type="submit">평가 요청</button>
-            <span class="form-actions__hint">보통 10–30초 걸립니다.</span>
-          </div>
-        </form>
-
-        <div id="evalResult" class="result result--work" aria-live="polite"></div>
-      </div>
-    </section>
-
-    <!-- ==================== 신청서 평가·수정 ==================== -->
-    <section id="review" class="panel" role="tabpanel" aria-labelledby="tab-review" hidden>
-      <div class="work work--wide">
-        <div class="work__intro">
-          <h2 class="page-title">신청서 평가·수정</h2>
-          <p class="page-lead">신청서를 올리거나 붙여 넣으면 강점과 보완할 점을 정리하고, 고칠 문단만 골라 제안합니다. 나머지 문단은 원문 그대로 남습니다.</p>
-        </div>
-
-        <form class="work__form" id="reviewForm" novalidate>
-          <div class="upload" id="uploadArea">
-            <input type="file" id="fileInput" accept=".pdf,.docx,.doc,.txt" class="sr-only" tabindex="-1" aria-hidden="true">
-            <div class="upload__state" id="uploadPlaceholder">
-              <p class="upload__title">신청서 파일을 끌어다 놓거나 <button type="button" class="link-btn" id="uploadTrigger">파일 선택</button></p>
-              <p class="upload__meta">PDF · DOCX · TXT, 최대 10&nbsp;MB · HWP는 PDF나 DOCX로 바꿔서 올려 주세요</p>
-            </div>
-            <div class="upload__state upload__state--done hidden" id="uploadFileInfo">
-              <p class="upload__title"><span class="upload__ok" aria-hidden="true">✓</span> <span id="uploadFileName"></span></p>
-              <button type="button" class="btn btn--quiet btn--sm" id="uploadRemove">파일 제거</button>
-            </div>
-            <div class="upload__state hidden" id="uploadLoading" role="status">
-              <p class="upload__title"><span class="spinner" aria-hidden="true"></span> 파일에서 글자를 읽고 있습니다…</p>
-            </div>
-          </div>
-
-          <div id="uploadNote" class="notice hidden" role="status"></div>
-
-          <div class="field">
-            <div class="field__head">
-              <label for="reviewContent">신청서 내용</label>
-              <button type="button" id="reviewExample" class="btn btn--quiet btn--sm">예시 채우기</button>
-            </div>
-            <textarea id="reviewContent" name="content" rows="10" spellcheck="false"
-                      aria-describedby="reviewCount reviewPrivacy"
-                      placeholder="신청서 본문을 붙여 넣거나 위에서 파일을 올려 주세요…"></textarea>
-            <p class="counter" id="reviewCount" data-max="20000">0 / 20,000자</p>
-          </div>
-
-          <div class="consent" id="reviewPrivacy">
-            <p class="consent__info">올린 파일과 입력한 내용은 운영자 AI 서버에서 분석하며, 아래에 체크한 경우에만 외부 무료 AI로 보낼 수 있습니다. 파일은 글자만 읽고 따로 보관하지 않지만 요청은 Render·Cloudflare를 거칩니다. 개인정보·기관 기밀·특허 출원 전 정보는 넣지 마세요. <a href="/privacy.html">개인정보처리방침</a></p>
-            <label class="check"><input type="checkbox" id="reviewAllowCloud" name="allowCloud"> 운영자 AI 서버가 응답하지 않을 때 외부 무료 AI(Groq 등)로 처리하는 것을 허용합니다.</label>
-          </div>
-
-          <div class="form-actions">
-            <button id="reviewBtn" class="btn btn--primary" type="submit">검토 요청</button>
-            <span class="form-actions__hint">5,000자 이하는 1분 안팎, 20,000자는 2–8분 걸립니다. AI 요청 한도에 걸리면 기다렸다 이어서 합니다.</span>
-          </div>
-        </form>
-
-        <div id="reviewResult" class="result result--work"></div>
-      </div>
-    </section>
   </main>
 
   <footer class="site-footer">
@@ -262,10 +181,7 @@
   </footer>
 
   <script src="/ann.js?v=20261222a"></script>
-  <script src="/diff.js?v=20261222a"></script>
-  <script src="/segments.js?v=20261222a"></script>
-  <script src="/review-run.js?v=20261222a"></script>
-  <script src="/app.js?v=20261223a"></script>
-  <script src="/review.js?v=20261223a"></script>
+  <script src="/common.js?v=20261231a"></script>
+  <script src="/home.js?v=20261231a"></script>
 </body>
 </html>

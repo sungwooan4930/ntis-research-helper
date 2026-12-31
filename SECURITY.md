@@ -104,5 +104,5 @@ Render 백엔드 (server.js, lib/ai 오케스트레이터)
 - Cloudflare Tunnel은 아직 구성되지 않았다([docs/CLOUDFLARE.md](docs/CLOUDFLARE.md)). 그때까지 로컬 AI는 Render에서 접근할 수 없다.
 - `local-gateway/.env`는 NTFS 권한을 따로 제한하지 않는다(`secrets` 폴더만 제한). 개인 PC는 단일 사용자 계정으로 운영한다고 가정한다.
 - `LLAMA_BASE_URL`이 loopback인지는 검사하지 않는다. 잘못 입력하면 연구 원문이 다른 호스트로 갈 수 있으므로 `.env`를 고칠 때 `127.0.0.1`을 유지한다(후속 조치 대상).
-- `public/app.js`의 `errorHtml`은 오류 메시지를 이스케이프 없이 `innerHTML`에 넣는다. 서버 오류 문구는 고정 문자열이지만 방어적으로 이스케이프하는 것이 낫다(후속 조치 대상).
+- 홈과 안내 페이지에는 Google AdSense 스크립트가 있고, 외부 스크립트는 같은 페이지의 입력을 읽을 수 있다. 그래서 신청서·연구과제 입력은 외부 스크립트를 CSP로 막은 `public/proposal.html`에만 두고, 내용을 브라우저 저장소에 쓰지 않는다. 홈의 검색어와 검색어 추천 문장은 광고가 있는 페이지에서 입력받는다.
 - `/api/whoami`는 인증 없이 Render의 outbound IP를 알려 준다(진단용, 비밀 아님). 이 IP는 NTIS에 등록하는 정보라 노출 위험이 낮다.

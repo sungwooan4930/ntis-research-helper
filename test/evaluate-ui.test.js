@@ -11,7 +11,7 @@ const { TASKS } = require('../lib/ai/tasks');
 
 const PUBLIC = path.join(__dirname, '..', 'public');
 const read = (f) => fs.readFileSync(path.join(PUBLIC, f), 'utf8');
-const HTML = read('index.html');
+const HTML = read('proposal.html');
 const LIMIT = TASKS.evaluation.maxInputChars;
 const EVAL_RESULT = { totalScore: 7, summary: '요약', suggestions: [] };
 
@@ -34,14 +34,16 @@ function fakeElement(id) {
   };
 }
 
-function loadPage() {
+function loadPage({ html = HTML, hash = '', storage = {} } = {}) {
   const els = new Map();
   const $ = (id) => { if (!els.has(id)) els.set(id, fakeElement(id)); return els.get(id); };
   const posts = [];
+  const winListeners = {};
   const win = {
     document: { getElementById: $, querySelector: () => fakeElement(''), querySelectorAll: () => [], createElement: fakeElement, addEventListener() {}, body: fakeElement('body'), documentElement: fakeElement('html') },
-    location: { hash: '', pathname: '/', search: '' }, history: { replaceState() {} }, navigator: {},
-    matchMedia: () => ({ matches: true, addEventListener() {} }), addEventListener() {}, scrollTo() {},
+    location: { hash, pathname: '/', search: '', href: '' }, history: { replaceState() {} }, navigator: {},
+    matchMedia: () => ({ matches: true, addEventListener() {} }), addEventListener: (type, fn) => { (winListeners[type] ||= []).push(fn); }, scrollTo() {},
+    sessionStorage: { getItem: (k) => storage[k] ?? null, setItem: (k, v) => { storage[k] = String(v); }, removeItem: (k) => { delete storage[k]; } },
     setTimeout, clearTimeout, setInterval, clearInterval, requestAnimationFrame() {}, performance, console,
     AbortController, URLSearchParams, URL, Blob, Event: class { constructor(type) { this.type = type; } },
     fetch: async (url, opts = {}) => {
@@ -51,11 +53,13 @@ function loadPage() {
   };
   win.window = win;
   const ctx = vm.createContext(win);
-  // index.html이 부르는 순서 그대로
-  for (const [, file] of HTML.matchAll(/<script src="\/([\w-]+\.js)\?v=/g)) vm.runInContext(read(file), ctx, { filename: file });
+  // 페이지가 부르는 순서 그대로
+  for (const [, file] of html.matchAll(/<script src="\/([\w-]+\.js)\?v=/g)) vm.runInContext(read(file), ctx, { filename: file });
   return {
-    $, posts, ctx,
-    type(text) { $('evalContent').value = text; $('evalContent').dispatchEvent({ type: 'input' }); },
+    $, posts, ctx, storage,
+    type(text) { $('evalContent').value = text; $('evalContent').dispatchEvent({ type: 'input', isTrusted: true }); },
+    // 페이지를 떠날 때 브라우저가 경고를 띄우는지
+    warnsOnLeave() { let warned = false; for (const fn of winListeners.beforeunload || []) fn({ preventDefault() { warned = true; } }); return warned; },
     async submit() { $('evalForm').dispatchEvent({ type: 'submit' }); await new Promise((r) => setTimeout(r, 20)); },
   };
 }
@@ -105,4 +109,64 @@ test('검토 화면: 빠진 내용을 앞부분만 두 곳까지 알려 준다',
   const text = (values) => ctx.warningText({ type: 'dropped', values });
   assert.strictEqual(text(['도서 지역에 보급한다.']), '원문의 내용이 빠진 것 같습니다: "도서 지역에 보급한다".');
   assert.strictEqual(text(['가'.repeat(41), '나', '다', '라']), `원문의 내용이 빠진 것 같습니다: "${'가'.repeat(40)}…", "나" 외 2곳.`);
+});
+
+test('홈의 검색 결과를 평가 화면으로 넘긴다: 한 번만 채우고 지운다', () => {
+  const home = loadPage({ html: read('index.html') });
+  home.ctx.openEvaluate('「과제명」\n\n요약', '검색 결과 「과제명」');
+  assert.strictEqual(home.ctx.location.href, '/proposal.html#evaluate');
+  const page = loadPage({ hash: '#evaluate', storage: home.storage });
+  assert.strictEqual(page.$('evalContent').value, '「과제명」\n\n요약');
+  assert.match(page.$('evalImportNote').innerHTML, /검색 결과 「과제명」 내용을 가져왔습니다/);
+  assert.deepStrictEqual(page.storage, {});
+  assert.strictEqual(page.warnsOnLeave(), false, '가져온 글은 직접 쓴 글이 아니다');
+});
+
+test('넘겨받은 값이 깨져 있어도 평가 화면이 열린다', async () => {
+  const page = loadPage({ storage: { 'ntis:eval-import': '{깨짐' } });
+  page.type('내용');
+  await page.submit();
+  assert.strictEqual(page.posts.length, 1);
+});
+
+test('직접 쓴 글이 있을 때만 페이지를 떠나기 전에 경고한다', () => {
+  const page = loadPage();
+  assert.strictEqual(page.warnsOnLeave(), false);
+  page.type('작성 중인 글');
+  assert.strictEqual(page.warnsOnLeave(), true);
+  page.type('');
+  assert.strictEqual(page.warnsOnLeave(), false);
+});
+
+test('예전 주소 /#evaluate, /#review는 광고 코드를 부르기 전에 새 페이지로 옮긴다', () => {
+  const html = read('index.html');
+  const script = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(script.index < html.indexOf('adsbygoogle.js'));
+  const go = (hash) => {
+    const calls = [];
+    vm.runInNewContext(script[1], { location: { hash, replace: (u) => calls.push(u) }, addEventListener() {} });
+    return calls;
+  };
+  assert.deepStrictEqual(go('#evaluate'), ['/proposal.html#evaluate']);
+  assert.deepStrictEqual(go('#review'), ['/proposal.html#review']);
+  assert.deepStrictEqual(go(''), []);
+  assert.deepStrictEqual(go('#main'), []);
+});
+
+test('어느 페이지도 예전 주소로 연결하지 않는다', () => {
+  for (const f of fs.readdirSync(PUBLIC).filter((n) => n.endsWith('.html') && n !== 'proposal.html')) {
+    assert.doesNotMatch(read(f), /href="\/?#(evaluate|review)"/, f);
+  }
+});
+
+test('각 페이지의 스크립트가 찾는 요소가 그 페이지에 있다', () => {
+  for (const f of ['index.html', 'proposal.html']) {
+    const html = read(f);
+    const files = [...html.matchAll(/<script src="\/([\w-]+\.js)\?v=/g)].map((m) => m[1]);
+    const js = files.map(read).join('\n');
+    const have = new Set([...(html + js).matchAll(/\bid="([\w-]+)"/g)].map((m) => m[1]));
+    const want = [...js.matchAll(/\$\('([\w-]+)'\)/g)].map((m) => m[1]);
+    assert.ok(want.length > 10, f);
+    assert.deepStrictEqual([...new Set(want)].filter((id) => !have.has(id)), [], f);
+  }
 });

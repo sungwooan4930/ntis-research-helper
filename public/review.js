@@ -1,4 +1,4 @@
-// review.js - 신청서 평가·수정 화면. 진행은 review-run.js, 문단 계산은 segments.js, 공통 도구는 app.js에 있다.
+// review.js - 신청서 평가·수정 화면. 진행은 review-run.js, 문단 계산은 segments.js, 공통 도구는 common.js와 proposal.js에 있다.
 // 모델이 만든 글은 모두 escapeHtml을 거쳐 표시한다.
 'use strict';
 
