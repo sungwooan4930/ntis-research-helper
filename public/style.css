@@ -437,6 +437,14 @@ del.diff-del { background: var(--del-bg); color: #7a1c21; text-decoration: line-
 .doc .suggestion-list li::before { content: ''; position: absolute; left: 2px; top: 0.8em; width: 5px; height: 1.5px; background: var(--ink-3); }
 .doc .guide { margin-top: var(--s4); padding: var(--s3) var(--s4); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); font-size: var(--fs-sm); line-height: 1.6; color: var(--ink-2); }
 .doc strong { color: var(--ink); }
+.doc .suggestion-list + p, .doc p + .doc__table, .doc__table + p { margin-top: var(--s3); }
+.doc__table { overflow-x: auto; }
+.doc__table table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); line-height: 1.6; color: var(--ink-2); }
+.doc__table caption { padding-bottom: var(--s2); text-align: left; font-weight: 600; color: var(--ink-3); }
+.doc__table th, .doc__table td { padding: var(--s2) var(--s3) var(--s2) 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.doc__table thead th { border-bottom-color: var(--line-2); font-weight: 600; color: var(--ink-3); white-space: nowrap; }
+.doc__table tbody th { font-weight: 600; color: var(--ink); word-break: keep-all; overflow-wrap: normal; }
+.doc__steps { display: flex; flex-direction: column; gap: var(--s3); padding-left: 1.4em; list-style: decimal; line-height: var(--lh-prose); color: var(--ink-2); }
 
 /* ===== responsive ===== */
 @media (max-width: 899px) {
