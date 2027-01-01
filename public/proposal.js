@@ -11,6 +11,7 @@ const tabs = Array.from(document.querySelectorAll('.tab[data-tab]'));
 
 function activateTab(name, { updateHash = true } = {}) {
   if (name !== 'review') name = 'evaluate';
+  delete document.documentElement.dataset.start; // start-tab.js가 첫 화면용으로 남긴 표시
   tabs.forEach((t) => {
     const on = t.dataset.tab === name;
     t.classList.toggle('active', on);

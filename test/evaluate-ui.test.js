@@ -170,3 +170,23 @@ test('각 페이지의 스크립트가 찾는 요소가 그 페이지에 있다'
     assert.deepStrictEqual([...new Set(want)].filter((id) => !have.has(id)), [], f);
   }
 });
+
+test('신청서 평가·수정으로 바로 들어오면 과제 평가를 먼저 그리지 않는다', () => {
+  // 본문보다 앞에서 기다리는 스크립트여야 첫 화면을 그리기 전에 실행된다(CSP 때문에 인라인은 쓸 수 없다)
+  const head = HTML.slice(0, HTML.indexOf('</head>'));
+  const tag = head.match(/<script src="\/start-tab\.js\?v=\w+"><\/script>/);
+  assert.ok(tag, '<head>에 async·defer 없는 start-tab.js가 있어야 한다');
+  const start = (hash) => {
+    const document = { documentElement: { dataset: {} } };
+    vm.runInNewContext(read('start-tab.js'), { document, location: { hash } });
+    return document.documentElement.dataset.start;
+  };
+  assert.strictEqual(start('#review'), 'review');
+  for (const hash of ['', '#evaluate', '#main']) assert.strictEqual(start(hash), undefined, hash);
+  // 표시가 남으면 과제 평가로 돌아갈 수 없으므로 탭을 정할 때 지운다
+  const page = loadPage({ hash: '#review' });
+  assert.strictEqual(page.ctx.document.documentElement.dataset.start, undefined);
+  page.ctx.document.documentElement.dataset.start = 'review';
+  page.ctx.activateTab('evaluate');
+  assert.strictEqual(page.ctx.document.documentElement.dataset.start, undefined);
+});
